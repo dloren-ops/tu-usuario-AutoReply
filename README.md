@@ -233,12 +233,11 @@ toque. (También revisa sola al abrir la app.)
 
 ### Generar códigos de activación desde GitHub
 
-Pestaña **Actions → "Generar codigo de activacion" → Run workflow**: pegás el ID
-del teléfono del cliente, elegís el plan y el código aparece en el resumen de la
-ejecución. Necesita **una sola vez** el secreto `LICENSE_PRIVATE_KEY_PEM`
-(*Settings → Secrets and variables → Actions → New repository secret*) con el
-contenido de `tools/owner_private_key.pem` de tu PC (o el HEX de
-`LicensePrivateKey.kt`). GitHub lo guarda cifrado y nunca lo muestra.
+La llave privada y el generador de códigos están en el repositorio **privado**
+`dloren-ops/autoreply-licencias` (este repo es público, la llave no puede ir aquí).
+Ahí: **Actions → "Generar codigo de activacion" → Run workflow** → pegás el ID del
+teléfono y elegís el plan (incluye **Dueño (10 años)** para tu propio teléfono).
+El código aparece en el resumen de la ejecución.
 
 ## 💬 Frecuencia de respuestas (grupos)
 

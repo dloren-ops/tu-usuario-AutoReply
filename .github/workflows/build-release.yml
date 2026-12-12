@@ -19,13 +19,11 @@ on:
       - "**.md"
       - ".agents/**"
       - "tools/generate_*.py"
-      - ".github/workflows/generar-codigo.yml"
   pull_request:
     paths-ignore:
       - "**.md"
       - ".agents/**"
       - "tools/generate_*.py"
-      - ".github/workflows/generar-codigo.yml"
   workflow_dispatch:
 
 permissions:
