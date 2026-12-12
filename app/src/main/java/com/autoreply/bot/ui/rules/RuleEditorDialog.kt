@@ -39,6 +39,7 @@ import com.autoreply.bot.domain.model.Rule
 fun RuleEditorDialog(
     initial: Rule?,
     knownGroups: List<KnownGroup>,
+    groupsEnabled: Boolean = true,
     onDismiss: () -> Unit,
     onSave: (Rule) -> Unit
 ) {
@@ -47,7 +48,7 @@ fun RuleEditorDialog(
     var title by remember { mutableStateOf(initial?.title ?: "") }
     var matchType by remember { mutableStateOf(initial?.matchType ?: MatchType.CONTAINS) }
     var scope by remember { mutableStateOf(initial?.scope ?: ReplyScope.ALL) }
-    var frequency by remember { mutableStateOf(initial?.frequency ?: ReplyFrequency.ALWAYS) }
+    var frequency by remember { mutableStateOf(initial?.frequency ?: ReplyFrequency.DEFAULT) }
     var everyHours by remember { mutableStateOf((initial?.everyHours ?: 24).toString()) }
     var selectedGroupIds by remember { mutableStateOf(initial?.allowedGroupIds ?: emptySet()) }
 
@@ -126,6 +127,14 @@ fun RuleEditorDialog(
 
                 // --- Group selection section (visible for ALL or GROUPS_ONLY) ---
                 if (scope == ReplyScope.ALL || scope == ReplyScope.GROUPS_ONLY) {
+                    if (!groupsEnabled) {
+                        Text(
+                            text = "Ojo: en Ajustes esta apagado \"Responder tambien en grupos\". " +
+                                "Mientras siga apagado, esta regla no respondera en ningun grupo.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.error
+                        )
+                    }
                     Text(
                         text = "Grupos permitidos",
                         style = MaterialTheme.typography.titleSmall
@@ -138,7 +147,9 @@ fun RuleEditorDialog(
 
                     if (knownGroups.isEmpty()) {
                         Text(
-                            text = "Aun no se han detectado grupos. Abre un chat de grupo para que aparezca aqui.",
+                            text = "Aun no se han detectado grupos. Un grupo aparece aqui cuando " +
+                                "llega un mensaje suyo con la notificacion visible (si el grupo esta " +
+                                "silenciado en WhatsApp, no llega notificacion y no se puede detectar).",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.padding(vertical = 4.dp)
@@ -220,7 +231,15 @@ fun RuleEditorDialog(
                 if (frequency == ReplyFrequency.ONCE) {
                     Text(
                         "Respondera una sola vez a cada chat/grupo, aunque sigan " +
-                            "llegando mensajes."
+                            "llegando mensajes. Para que vuelva a enviar, apaga y " +
+                            "prende la regla.",
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                } else {
+                    Text(
+                        "Respondera como mucho una vez cada esas horas en cada " +
+                            "chat/grupo (nunca a cada mensaje).",
+                        style = MaterialTheme.typography.bodySmall
                     )
                 }
             }

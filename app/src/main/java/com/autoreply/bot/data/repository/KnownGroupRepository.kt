@@ -11,8 +11,17 @@ class KnownGroupRepository(private val dao: KnownGroupDao) {
 
     val groups: Flow<List<KnownGroup>> = dao.observeAll().map { list -> list.map { it.toDomain() } }
 
+    /**
+     * Guarda el grupo o, si ya existe (misma conversacion), actualiza su nombre y
+     * la ultima vez visto CONSERVANDO su id (las reglas guardan ese id).
+     *
+     * Antes se insertaba siempre con id=0: si el grupo ya existia, la
+     * actualizacion no encontraba la fila y el nombre quedaba viejo para siempre.
+     */
     suspend fun upsert(group: KnownGroup) {
-        dao.upsert(group.toEntity())
+        val existing = dao.getByConversationKey(group.conversationKey)
+        val toSave = if (existing != null) group.copy(id = existing.id) else group.copy(id = 0)
+        dao.upsert(toSave.toEntity())
     }
 
     suspend fun getByConversationKey(key: String): KnownGroup? {

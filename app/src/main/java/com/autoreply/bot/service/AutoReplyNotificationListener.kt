@@ -2,19 +2,21 @@ package com.autoreply.bot.service
 
 import android.app.Notification
 import android.app.PendingIntent
+import android.app.Person
 import android.app.RemoteInput
+import android.content.ComponentName
 import android.content.Intent
+import android.os.Build
 import android.os.Bundle
 import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
 import android.util.Log
 import com.autoreply.bot.AutoReplyApp
-import com.autoreply.bot.data.repository.KnownGroupRepository
+import com.autoreply.bot.domain.ConversationParser
 import com.autoreply.bot.domain.ReplyEngine
 import com.autoreply.bot.domain.model.AutoReplySettings
 import com.autoreply.bot.domain.model.KnownGroup
 import com.autoreply.bot.domain.model.LicenseStatus
-import com.autoreply.bot.domain.model.ReplyFrequency
 import com.autoreply.bot.domain.model.ReplyLog
 import com.autoreply.bot.domain.model.Rule
 import com.autoreply.bot.license.LicenseManager
@@ -59,9 +61,14 @@ class AutoReplyNotificationListener : NotificationListenerService() {
     private val app: AutoReplyApp
         get() = application as AutoReplyApp
 
+    // Evita duplicar los observadores si Android reconecta el servicio varias veces.
+    private var observersStarted = false
+
     override fun onListenerConnected() {
         super.onListenerConnected()
-        // Observar ajustes y reglas mientras el servicio este conectado.
+        if (observersStarted) return
+        observersStarted = true
+        // Observar ajustes y reglas mientras el servicio este vivo.
         app.container.settingsRepository.settings
             .onEach { settings = it }
             .launchIn(scope)
@@ -110,15 +117,11 @@ class AutoReplyNotificationListener : NotificationListenerService() {
         // Ignorar nuestras propias notificaciones para evitar bucles.
         if (sbn.packageName == packageName) return
 
-        if (!licenseActive) return
-
         val s = settings
-        if (!s.masterEnabled) return
         if (sbn.packageName in s.excludedPackages) return
         // Filtro por apps: si esta activo el modo restringido, solo respondemos
         // a las apps que el usuario eligio explicitamente.
         if (s.restrictToApps && sbn.packageName !in s.allowedPackages) return
-        if (!ReplyEngine.isWithinSchedule(s, System.currentTimeMillis())) return
 
         val notification = sbn.notification ?: return
 
@@ -128,40 +131,47 @@ class AutoReplyNotificationListener : NotificationListenerService() {
         if (notification.flags and Notification.FLAG_GROUP_SUMMARY != 0) return
 
         val extras = notification.extras ?: return
+        val rawTitle = extras.getCharSequence(Notification.EXTRA_TITLE)?.toString()?.trim().orEmpty()
 
-        // Detectar conversacion de grupo.
-        val isGroup = extras.getBoolean(Notification.EXTRA_IS_GROUP_CONVERSATION, false)
-        // Filtro global de grupos (ajuste general). Las reglas tienen ademas su
-        // propio alcance (todos/solo grupos/solo individuales).
-        if (isGroup && !s.replyToGroups) return
+        // Detectar conversacion de grupo (marca de Android + id del chat de
+        // WhatsApp + titulo de conversacion; ver ConversationParser.isGroup).
+        val conversationTitle = extras.getCharSequence(Notification.EXTRA_CONVERSATION_TITLE)?.toString()
+        val groupFlag = if (extras.containsKey(Notification.EXTRA_IS_GROUP_CONVERSATION)) {
+            extras.getBoolean(Notification.EXTRA_IS_GROUP_CONVERSATION, false)
+        } else {
+            null
+        }
+        val shortcutId = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) notification.shortcutId else null
+        val isGroup = ConversationParser.isGroup(groupFlag, conversationTitle, listOf(sbn.tag, shortcutId))
 
-        val sender = extras.getCharSequence(Notification.EXTRA_TITLE)?.toString()?.trim().orEmpty()
-        val message = extractMessage(extras)
-        if (message.isBlank()) return
-
-        // Solo respondemos a notificaciones que admiten respuesta directa.
+        // Solo nos interesan los chats a los que se puede responder directo.
         val replyAction = findReplyAction(notification) ?: return
 
         val now = System.currentTimeMillis()
 
         // Clave de CONVERSACION estable e independiente del texto del mensaje.
-        val conversationKey = conversationKey(sbn, sender)
-        val contactKey = sbn.packageName + "|" + sender
+        val conversationKey = conversationKey(sbn)
+        val chatName = if (isGroup) {
+            ConversationParser.groupName(conversationTitle, rawTitle)
+        } else {
+            ConversationParser.cleanName(rawTitle)
+        }
+        val contactKey = sbn.packageName + "|" + chatName
 
-        // Auto-descubrimiento de grupos: registrar el grupo en la BD local y
-        // obtener su ID para el filtrado de reglas. Ambas operaciones se ejecutan
-        // en un unico bloque runBlocking para evitar la race condition donde el
-        // upsert (fire-and-forget) no ha completado cuando se intenta leer el ID.
-        // Estamos en el binder thread del sistema (off-main), y el upsert de Room
-        // es sub-millisecond, asi que el bloqueo es despreciable.
+        // Auto-descubrimiento de grupos: se registra el grupo SIEMPRE que llega
+        // un mensaje suyo (aunque las respuestas en grupos esten apagadas o la
+        // app este en pausa), asi aparece en la lista para elegirlo en las reglas.
+        // Upsert + lectura del ID van juntos en runBlocking para evitar que se
+        // lea antes de guardar. Estamos en el hilo binder del sistema (no el
+        // principal) y la operacion de Room es de milisegundos.
         var groupId: Long? = null
         if (isGroup) {
-            val communityParent = extras.getCharSequence("android.subText")?.toString()?.trim()
+            val communityParent = extras.getCharSequence(Notification.EXTRA_SUB_TEXT)?.toString()?.trim()
             groupId = runBlocking {
                 app.container.knownGroupRepository.upsert(
                     KnownGroup(
                         packageName = sbn.packageName,
-                        groupName = sender,
+                        groupName = chatName.ifBlank { rawTitle },
                         conversationKey = conversationKey,
                         lastSeenAt = now,
                         communityParent = communityParent?.ifBlank { null }
@@ -171,40 +181,55 @@ class AutoReplyNotificationListener : NotificationListenerService() {
             }
         }
 
+        if (!licenseActive) return
+        if (!s.masterEnabled) return
+        if (!ReplyEngine.isWithinSchedule(s, now)) return
+        // Filtro global de grupos (ajuste general). Las reglas tienen ademas su
+        // propio alcance (todos/solo grupos/solo individuales).
+        if (isGroup && !s.replyToGroups) return
+
+        // Ultimo mensaje ENTRANTE (no el nuestro) y su hora real.
+        val messageAndStamp = when (val latest = ConversationParser.latestIncoming(readStyleMessages(extras), selfName(extras))) {
+            // Lo ultimo del chat es nuestra propia respuesta: nada nuevo.
+            ConversationParser.Latest.OwnMessageLast -> return
+            is ConversationParser.Latest.Incoming -> latest.text to latest.time
+            ConversationParser.Latest.NoStyle -> extractMessage(extras) to fallbackTimestamp(sbn)
+        }
+        val message = messageAndStamp.first
+        val messageStamp = messageAndStamp.second
+        if (message.isBlank()) return
+
         // HUELLA del mensaje entrante = texto + hora real del mensaje. Es estable:
         // si WhatsApp re-publica la notificacion (p. ej. al enviarse nuestra
         // respuesta), el ultimo mensaje entrante sigue siendo el mismo y la huella
         // no cambia -> no respondemos de nuevo. Solo cambia con un mensaje nuevo.
-        val messageStamp = extractMessageTimestamp(extras, sbn)
         val signature = message + "|" + messageStamp
 
-        // Decidir respuesta segun reglas + alcance (grupo/individual) + filtro de grupo.
-        val decision = ReplyEngine.decideReply(message, rules, s, isGroup, groupId) ?: return
-        val rule = decision.rule
+        // Respuestas posibles segun reglas + alcance (grupo/individual) + filtro
+        // de grupo. Se prueban en orden: si la primera ya respondio a este chat
+        // (frecuencia), se intenta la siguiente regla que coincide.
+        val candidates = ReplyEngine.candidates(message, rules, s, isGroup, groupId)
+        if (candidates.isEmpty()) return
 
         // Reservar el turno de forma atomica y compartida entre instancias.
         // Si no se autoriza (duplicado, cooldown o frecuencia), salimos.
-        val reserved = ReplyGuard.tryReserve(
+        val (decision, limit) = ReplyGuard.tryReserveFirst(
             conversationKey = conversationKey,
             contactKey = contactKey,
             signature = signature,
-            rule = rule,
+            options = candidates.map { it to ReplyGuard.limitFor(it, s, conversationKey) },
             cooldownMillis = s.cooldownSeconds * 1000L,
             now = now
-        )
-        if (!reserved) return
+        ) ?: return
 
         val sent = sendReply(replyAction, decision.text)
         if (!sent) {
-            ReplyGuard.rollback(conversationKey, contactKey, rule)
+            ReplyGuard.rollback(conversationKey, contactKey, limit)
             return
         }
 
-        // Persistir el estado de frecuencia por regla+conversacion.
-        val freqKey = ReplyGuard.freqKey(rule, conversationKey)
-        if (rule != null && rule.frequency != ReplyFrequency.ALWAYS && freqKey != null) {
-            scope.launch { app.container.replyStateRepository.markReplied(freqKey, now) }
-        }
+        // Persistir el estado de frecuencia (regla o ausencia) + conversacion.
+        scope.launch { app.container.replyStateRepository.markReplied(limit.key, now) }
 
         // Registrar la respuesta enviada.
         val appLabel = loadAppLabel(sbn.packageName)
@@ -213,7 +238,7 @@ class AutoReplyNotificationListener : NotificationListenerService() {
                 ReplyLog(
                     appPackage = sbn.packageName,
                     appLabel = appLabel,
-                    sender = sender,
+                    sender = chatName.ifBlank { rawTitle },
                     incomingMessage = message,
                     replyText = decision.text,
                     timestamp = now
@@ -231,7 +256,7 @@ class AutoReplyNotificationListener : NotificationListenerService() {
      * ni cuando la app re-publica la notificacion. Asi distinguimos de forma
      * fiable "este chat" de "otro chat" (cada grupo/persona tiene su propia key).
      */
-    private fun conversationKey(sbn: StatusBarNotification, sender: String): String {
+    private fun conversationKey(sbn: StatusBarNotification): String {
         return sbn.packageName + "|" + sbn.key
     }
 
@@ -244,31 +269,46 @@ class AutoReplyNotificationListener : NotificationListenerService() {
         return ""
     }
 
-    /**
-     * Marca de tiempo del ultimo mensaje entrante. Es estable: identifica al
-     * mensaje y NO cambia cuando la app re-publica la notificacion.
-     *
-     * Preferimos el timestamp del ultimo mensaje de MessagingStyle (lo mas
-     * fiable). Si no esta disponible, usamos when del notification, y por ultimo
-     * el postTime de la notificacion.
-     */
-    private fun extractMessageTimestamp(extras: Bundle, sbn: StatusBarNotification): Long {
-        // MessagingStyle: lista de mensajes con su timestamp real.
+    /** Lee la lista de mensajes de la notificacion (MessagingStyle), si la hay. */
+    private fun readStyleMessages(extras: Bundle): List<ConversationParser.StyleMessage> {
         @Suppress("DEPRECATION")
-        val messages = extras.getParcelableArray(Notification.EXTRA_MESSAGES)
-        if (messages != null && messages.isNotEmpty()) {
-            var maxStamp = 0L
-            for (item in messages) {
-                val bundle = item as? Bundle ?: continue
-                val time = bundle.getLong("time", 0L)
-                if (time > maxStamp) maxStamp = time
-            }
-            if (maxStamp > 0L) return maxStamp
+        val items = extras.getParcelableArray(Notification.EXTRA_MESSAGES) ?: return emptyList()
+        return items.mapNotNull { item ->
+            val bundle = item as? Bundle ?: return@mapNotNull null
+            val text = bundle.getCharSequence("text")?.toString() ?: return@mapNotNull null
+            val sender = bundle.getCharSequence("sender")?.toString()
+                ?: senderFromPerson(bundle)
+            ConversationParser.StyleMessage(text = text, time = bundle.getLong("time", 0L), sender = sender)
         }
-        // "when" de la notificacion (suele ser la hora del mensaje).
+    }
+
+    /** En Android 9+ el remitente puede venir solo como objeto Person. */
+    private fun senderFromPerson(bundle: Bundle): String? {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.P) return null
+        @Suppress("DEPRECATION")
+        val person = bundle.getParcelable<android.os.Parcelable>("sender_person") as? Person
+        return person?.name?.toString()
+    }
+
+    /** Nombre con el que la app de chat nos muestra a nosotros mismos ("Tu", "You"...). */
+    private fun selfName(extras: Bundle): String? {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            @Suppress("DEPRECATION")
+            val person = extras.getParcelable<android.os.Parcelable>(Notification.EXTRA_MESSAGING_PERSON) as? Person
+            person?.name?.toString()?.let { if (it.isNotBlank()) return it }
+        }
+        @Suppress("DEPRECATION")
+        val legacySelf = extras.getCharSequence(Notification.EXTRA_SELF_DISPLAY_NAME)?.toString()
+        return legacySelf
+    }
+
+    /**
+     * Hora del mensaje cuando la notificacion no trae lista de mensajes:
+     * "when" de la notificacion y, si no, la hora en que se publico.
+     */
+    private fun fallbackTimestamp(sbn: StatusBarNotification): Long {
         val whenTime = sbn.notification.`when`
         if (whenTime > 0L) return whenTime
-        // Ultimo recurso: hora en que se publico la notificacion.
         return sbn.postTime
     }
 
@@ -307,6 +347,15 @@ class AutoReplyNotificationListener : NotificationListenerService() {
 
     override fun onListenerDisconnected() {
         super.onListenerDisconnected()
+        // Algunos telefonos desconectan el servicio y no lo vuelven a conectar
+        // solos (deja de responder "de la nada"). Pedimos que lo reconecten.
+        try {
+            NotificationListenerService.requestRebind(
+                ComponentName(this, AutoReplyNotificationListener::class.java)
+            )
+        } catch (t: Throwable) {
+            Log.w(TAG, "No se pudo pedir la reconexion del servicio", t)
+        }
     }
 
     override fun onDestroy() {

@@ -17,7 +17,8 @@ No requiere root. Funciona leyendo las notificaciones y usando la acción de
 - **Mensaje de ausencia**: respuesta por defecto cuando ninguna regla coincide.
 - **Horario de actividad**: responde solo en un rango de horas y días elegidos
   (soporta rangos que cruzan la medianoche, p. ej. 22:00 → 06:00).
-- **Chats de grupo**: opción para responder o ignorar grupos.
+- **Chats de grupo**: opción para responder o ignorar grupos, y elegir en qué grupos responde cada regla.
+- **Frecuencia**: cada respuesta se manda una vez por chat (hasta reactivarla) o cada X horas; nunca a cada mensaje.
 - **Anti-spam**: tiempo mínimo configurable entre respuestas al mismo contacto.
 - **Registro** de todas las respuestas enviadas.
 - Responde a **todas** las apps de mensajería que admitan respuesta directa.
@@ -209,22 +210,50 @@ O desde Android Studio: *Build Variants* (panel lateral) → elegí
 
 ---
 
-## 🔄 Actualizaciones automáticas (sin compilar tú)
+## 🔄 Todo desde GitHub (sin compilar en la PC)
 
-Este repo tiene **GitHub Actions** configurado. En cada cambio en `main`:
+Este repo tiene **GitHub Actions** configurado
+(`.github/workflows/build-release.yml`):
 
-1. Se compila el APK en la nube automáticamente.
-2. Se publica en **Releases** con la versión leída de `app/build.gradle.kts`.
+1. **Cada cambio que llega a `main`** (directo o uniendo un pull request) corre
+   las pruebas automáticas, compila el APK en la nube y lo publica en
+   **Releases** con la **versión siguiente puesta sola** (2.2 → 2.3 → 2.4…).
+   Ya **no hace falta** subir `versionCode`/`versionName` a mano. Las notas de
+   la versión son el título del cambio.
+2. **Cada pull request** compila una **versión de PRUEBA** y la deja en Releases
+   como *pre-release* (los clientes **no** la ven). Sirve para instalarla en tu
+   teléfono y probar antes de unir.
 
-La app incluye un **buscador de actualizaciones** (pantalla *Inicio*):
-- Comprueba GitHub Releases al abrirse.
-- Si hay versión nueva, ofrece **descargar e instalar** con un toque.
-
-Para publicar una versión nueva basta con **subir el número de versión**
-(`versionCode` y `versionName`) en `app/build.gradle.kts` y hacer push a `main`.
+En la app, pantalla **Inicio → Actualizaciones → "Buscar actualizaciones"**:
+consulta GitHub, y si hay versión nueva ofrece **descargar e instalar** con un
+toque. (También revisa sola al abrir la app.)
 
 > La primera vez, en el teléfono debes permitir a AutoReply
 > "instalar apps desconocidas" (la app te llevará a ese ajuste).
+
+### Generar códigos de activación desde GitHub
+
+Pestaña **Actions → "Generar codigo de activacion" → Run workflow**: pegás el ID
+del teléfono del cliente, elegís el plan y el código aparece en el resumen de la
+ejecución. Necesita **una sola vez** el secreto `LICENSE_PRIVATE_KEY_PEM`
+(*Settings → Secrets and variables → Actions → New repository secret*) con el
+contenido de `tools/owner_private_key.pem` de tu PC (o el HEX de
+`LicensePrivateKey.kt`). GitHub lo guarda cifrado y nunca lo muestra.
+
+## 💬 Frecuencia de respuestas (grupos)
+
+Ya **no existe "Siempre"** (responder a cada mensaje): en los grupos mandaba una
+respuesta por cada mensaje. Las reglas y el **mensaje de ausencia** responden:
+
+- **Una vez (hasta reactivar)**: una sola vez por chat/grupo. Para que vuelva a
+  enviar, apagá y prendé la regla (o el mensaje de ausencia).
+- **Cada ciertas horas**: como mucho una vez cada X horas por chat/grupo.
+
+Las reglas viejas que tenían "Siempre" pasan solas a "Cada ciertas horas".
+
+**Grupos que no aparecen:** un grupo se detecta cuando llega un mensaje suyo con
+notificación visible. Los grupos **silenciados** en WhatsApp no muestran
+notificación, así que la app no los puede ver ni responder.
 
 ## 🗺️ Ideas para el futuro
 

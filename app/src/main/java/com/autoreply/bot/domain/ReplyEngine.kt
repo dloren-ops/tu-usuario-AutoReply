@@ -35,22 +35,39 @@ object ReplyEngine {
         settings: AutoReplySettings,
         isGroup: Boolean,
         groupId: Long? = null
-    ): Decision? {
-        val trimmed = message.trim()
-        if (trimmed.isEmpty()) return null
+    ): Decision? = candidates(message, rules, settings, isGroup, groupId).firstOrNull()
 
-        // 1) Primera regla que coincida en texto, alcance (grupo/individual) y filtro de grupo.
-        val matched = rules.firstOrNull {
+    /**
+     * Todas las respuestas posibles para un mensaje, en orden de preferencia:
+     * cada regla que coincide (en orden de prioridad) y, SOLO si ninguna regla
+     * coincide, el mensaje de ausencia.
+     *
+     * Se devuelven todas (y no solo la primera) porque la primera puede estar
+     * en espera por su frecuencia ("una vez" / "cada X horas"): en ese caso se
+     * prueba la siguiente regla que coincide, en vez de no responder nada.
+     */
+    fun candidates(
+        message: String,
+        rules: List<Rule>,
+        settings: AutoReplySettings,
+        isGroup: Boolean,
+        groupId: Long? = null
+    ): List<Decision> {
+        val trimmed = message.trim()
+        if (trimmed.isEmpty()) return emptyList()
+
+        // 1) Reglas que coinciden en texto, alcance (grupo/individual) y filtro de grupo.
+        val matched = rules.filter {
             it.enabled && scopeMatches(it.scope, isGroup) && groupAllowed(it, isGroup, groupId) && matches(trimmed, it)
         }
-        if (matched != null) return Decision(matched.response, matched)
+        if (matched.isNotEmpty()) return matched.map { Decision(it.response, it) }
 
         // 2) Mensaje de ausencia global (si esta activo).
         if (settings.awayMessageEnabled && settings.awayMessage.isNotBlank()) {
-            return Decision(settings.awayMessage, null)
+            return listOf(Decision(settings.awayMessage, null))
         }
 
-        return null
+        return emptyList()
     }
 
     /**

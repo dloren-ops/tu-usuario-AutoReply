@@ -17,7 +17,7 @@ data class Rule(
     /** A que conversaciones aplica: todas, solo grupos o solo individuales. */
     val scope: ReplyScope = ReplyScope.ALL,
     /** Con que frecuencia responde a una misma conversacion. */
-    val frequency: ReplyFrequency = ReplyFrequency.ALWAYS,
+    val frequency: ReplyFrequency = ReplyFrequency.DEFAULT,
     /** Horas de espera cuando [frequency] es EVERY_HOURS. */
     val everyHours: Int = 24,
     val createdAt: Long = System.currentTimeMillis(),

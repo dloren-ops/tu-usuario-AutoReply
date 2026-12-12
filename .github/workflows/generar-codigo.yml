@@ -1,0 +1,76 @@
+name: Generar codigo de activacion
+
+# Genera un codigo de activacion (licencia) para un cliente SIN usar la PC.
+#
+# Como usarlo: pestaña "Actions" -> "Generar codigo de activacion" -> "Run workflow"
+# -> pega el ID del telefono del cliente, elige el plan -> "Run workflow".
+# Al terminar, abre la ejecucion: el codigo aparece en el resumen ("Summary").
+#
+# Necesita UNA vez el secreto LICENSE_PRIVATE_KEY_PEM (Settings -> Secrets and
+# variables -> Actions -> New repository secret) con el contenido de
+# tools/owner_private_key.pem de tu PC (o el HEX de LicensePrivateKey.kt).
+# GitHub lo guarda cifrado y nunca lo muestra.
+#
+# Nota: el codigo solo sirve en el telefono de ese ID, asi que aunque alguien lo
+# viera no le sirve para otro telefono.
+on:
+  workflow_dispatch:
+    inputs:
+      device_id:
+        description: 'ID del telefono del cliente (lo ve en la app: Inicio -> Licencia)'
+        required: true
+      plan:
+        description: 'Plan'
+        type: choice
+        required: true
+        default: '1 mes'
+        options:
+          - 'Demo 1 dia'
+          - '1 mes'
+          - '2 meses'
+          - '3 meses'
+          - '6 meses'
+          - '12 meses'
+
+permissions:
+  contents: read
+
+jobs:
+  generar:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Instalar cryptography
+        run: pip install cryptography
+
+      - name: Generar el codigo
+        env:
+          AUTOREPLY_PRIVATE_KEY_PEM: ${{ secrets.LICENSE_PRIVATE_KEY_PEM }}
+          DEVICE_ID: ${{ inputs.device_id }}
+          PLAN: ${{ inputs.plan }}
+        run: |
+          if [ -z "$AUTOREPLY_PRIVATE_KEY_PEM" ]; then
+            echo "::error::Falta el secreto LICENSE_PRIVATE_KEY_PEM (Settings -> Secrets and variables -> Actions)."
+            exit 1
+          fi
+          DEVICE_ID="$(printf '%s' "$DEVICE_ID" | tr -d '[:space:]')"
+          case "$PLAN" in
+            "Demo 1 dia") ARGS=(--demo) ;;
+            *) ARGS=(--rental-months "${PLAN%% *}") ;;
+          esac
+          OUT="$(python3 tools/generate_license.py --device-id "$DEVICE_ID" "${ARGS[@]}")"
+          echo "$OUT"
+          {
+            echo "## Codigo de activacion"
+            echo
+            echo '```'
+            echo "$OUT"
+            echo '```'
+            echo
+            echo "Copia la linea **Codigo** y mandasela al cliente para que la pegue en la app."
+          } >> "$GITHUB_STEP_SUMMARY"

@@ -17,7 +17,7 @@ data class RuleEntity(
     val enabled: Boolean = true,
     val priority: Int = 0,
     val scope: String = ReplyScope.ALL.name,
-    val frequency: String = ReplyFrequency.ALWAYS.name,
+    val frequency: String = ReplyFrequency.DEFAULT.name,
     val everyHours: Int = 24,
     val createdAt: Long = System.currentTimeMillis(),
     val allowedGroupIds: String = ""
@@ -32,7 +32,8 @@ fun RuleEntity.toDomain(): Rule = Rule(
     enabled = enabled,
     priority = priority,
     scope = runCatching { ReplyScope.valueOf(scope) }.getOrDefault(ReplyScope.ALL),
-    frequency = runCatching { ReplyFrequency.valueOf(frequency) }.getOrDefault(ReplyFrequency.ALWAYS),
+    // "ALWAYS" (la opcion vieja "Siempre") se lee como "cada X horas".
+    frequency = ReplyFrequency.fromStored(frequency),
     everyHours = everyHours,
     createdAt = createdAt,
     allowedGroupIds = if (allowedGroupIds.isBlank()) emptySet()

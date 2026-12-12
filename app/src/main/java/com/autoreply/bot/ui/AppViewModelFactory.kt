@@ -23,10 +23,15 @@ class AppViewModelFactory(private val container: AppContainer) : ViewModelProvid
                 HomeViewModel(container.settingsRepository, container.logRepository)
 
             modelClass.isAssignableFrom(RulesViewModel::class.java) ->
-                RulesViewModel(container.ruleRepository, container.replyStateRepository, container.knownGroupRepository)
+                RulesViewModel(
+                    container.ruleRepository,
+                    container.replyStateRepository,
+                    container.knownGroupRepository,
+                    container.settingsRepository
+                )
 
             modelClass.isAssignableFrom(SettingsViewModel::class.java) ->
-                SettingsViewModel(container.settingsRepository)
+                SettingsViewModel(container.settingsRepository, container.replyStateRepository)
 
             modelClass.isAssignableFrom(LogsViewModel::class.java) ->
                 LogsViewModel(container.logRepository)

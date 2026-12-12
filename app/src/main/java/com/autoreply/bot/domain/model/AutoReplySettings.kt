@@ -26,6 +26,13 @@ data class AutoReplySettings(
     val awayMessageEnabled: Boolean = true,
     /** Texto del mensaje de ausencia. */
     val awayMessage: String = "Hola, en este momento no estoy disponible. Te respondere lo antes posible.",
+    /**
+     * Cada cuanto se manda el mensaje de ausencia a una misma conversacion.
+     * Antes no tenia limite y en los grupos respondia a cada mensaje.
+     */
+    val awayFrequency: ReplyFrequency = ReplyFrequency.DEFAULT,
+    /** Horas de espera cuando [awayFrequency] es EVERY_HOURS. */
+    val awayEveryHours: Int = 24,
 
     /** Paquetes de apps excluidos (no se responden). Vacio = responder a todas. */
     val excludedPackages: Set<String> = emptySet(),
