@@ -31,6 +31,7 @@ on:
           - '3 meses'
           - '6 meses'
           - '12 meses'
+          - 'Dueno (10 anos)'
 
 permissions:
   contents: read
@@ -61,6 +62,7 @@ jobs:
           DEVICE_ID="$(printf '%s' "$DEVICE_ID" | tr -d '[:space:]')"
           case "$PLAN" in
             "Demo 1 dia") ARGS=(--demo) ;;
+            "Dueno (10 anos)") ARGS=(--days 3650) ;;
             *) ARGS=(--rental-months "${PLAN%% *}") ;;
           esac
           OUT="$(python3 tools/generate_license.py --device-id "$DEVICE_ID" "${ARGS[@]}")"
