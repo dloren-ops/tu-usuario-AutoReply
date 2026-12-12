@@ -228,6 +228,12 @@ En la app, pantalla **Inicio → Actualizaciones → "Buscar actualizaciones"**:
 consulta GitHub, y si hay versión nueva ofrece **descargar e instalar** con un
 toque. (También revisa sola al abrir la app.)
 
+**Versiones de prueba por el mismo botón (solo el dueño):** en el teléfono con el
+código de dueño (10 años) aparece el interruptor **"Recibir versiones de prueba"**.
+Encendido, "Buscar actualizaciones" también ofrece las versiones de prueba, sin
+descargarlas a mano desde GitHub. Los clientes (alquileres de hasta 12 meses) no ven
+ese interruptor y solo reciben lo publicado.
+
 > La primera vez, en el teléfono debes permitir a AutoReply
 > "instalar apps desconocidas" (la app te llevará a ese ajuste).
 

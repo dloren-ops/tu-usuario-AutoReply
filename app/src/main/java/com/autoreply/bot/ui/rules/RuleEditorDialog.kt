@@ -41,6 +41,7 @@ fun RuleEditorDialog(
     initial: Rule?,
     knownGroups: List<KnownGroup>,
     groupsEnabled: Boolean = true,
+    onEnableGroups: () -> Unit = {},
     onDismiss: () -> Unit,
     onSave: (Rule) -> Unit
 ) {
@@ -132,11 +133,14 @@ fun RuleEditorDialog(
                 if (scope == ReplyScope.ALL || scope == ReplyScope.GROUPS_ONLY) {
                     if (!groupsEnabled) {
                         Text(
-                            text = "Ojo: en Ajustes esta apagado \"Responder tambien en grupos\". " +
-                                "Mientras siga apagado, esta regla no respondera en ningun grupo.",
+                            text = "Ojo: las respuestas en grupos estan apagadas. " +
+                                "Mientras sigan apagadas, esta regla no respondera en ningun grupo.",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.error
                         )
+                        TextButton(onClick = onEnableGroups) {
+                            Text("Activar respuestas en grupos")
+                        }
                     }
                     Text(
                         text = "Categorias de grupo",

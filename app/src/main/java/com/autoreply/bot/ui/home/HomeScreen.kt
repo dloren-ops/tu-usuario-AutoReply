@@ -134,7 +134,11 @@ fun HomeScreen(
                 )
             }
 
-            UpdateSection(viewModel = updateViewModel)
+            // El telefono del dueno tiene el codigo de 10 anos; los alquileres duran
+            // como mucho 12 meses. Solo el dueno ve "Recibir versiones de prueba".
+            val isOwnerDevice = (licenseState.status as? LicenseStatus.Active)
+                ?.let { it.daysLeft > 400 } == true
+            UpdateSection(viewModel = updateViewModel, isOwnerDevice = isOwnerDevice)
 
             Spacer(Modifier.size(8.dp))
         }

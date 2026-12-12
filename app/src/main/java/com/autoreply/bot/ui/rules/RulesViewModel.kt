@@ -19,7 +19,7 @@ class RulesViewModel(
     private val ruleRepository: RuleRepository,
     private val replyStateRepository: ReplyStateRepository,
     private val knownGroupRepository: KnownGroupRepository,
-    settingsRepository: SettingsRepository
+    private val settingsRepository: SettingsRepository
 ) : ViewModel() {
 
     /** Si el ajuste general "Responder tambien en grupos" esta encendido. */
@@ -38,6 +38,11 @@ class RulesViewModel(
         started = SharingStarted.WhileSubscribed(5_000),
         initialValue = emptyList()
     )
+
+    /** Enciende "Responder en grupos" desde el aviso del editor de reglas. */
+    fun enableGroups() {
+        viewModelScope.launch { settingsRepository.setReplyToGroups(true) }
+    }
 
     fun save(rule: Rule) {
         viewModelScope.launch { ruleRepository.save(rule) }

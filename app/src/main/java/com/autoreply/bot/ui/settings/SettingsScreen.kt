@@ -94,6 +94,27 @@ fun SettingsScreen(
             }
         }
 
+        // --- Grupos ---
+        SettingCard(title = "Chats de grupo") {
+            ToggleRow(
+                label = "Responder en grupos",
+                checked = settings.replyToGroups,
+                onCheckedChange = viewModel::setReplyToGroups
+            )
+            Text(
+                "Si esta apagado, no se responde en ningun grupo. Los grupos se " +
+                    "clasifican en la pestana Grupos.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            Text(
+                "Los grupos silenciados en WhatsApp no muestran notificacion, " +
+                    "asi que la app no los puede ver ni responder.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+
         // --- Mensaje de ausencia ---
         SettingCard(title = "Mensaje de ausencia") {
             ToggleRow(
@@ -133,21 +154,6 @@ fun SettingsScreen(
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
-        }
-
-        // --- Grupos ---
-        SettingCard(title = "Chats de grupo") {
-            ToggleRow(
-                label = "Responder tambien en grupos",
-                checked = settings.replyToGroups,
-                onCheckedChange = viewModel::setReplyToGroups
-            )
-            Text(
-                "Los grupos silenciados en WhatsApp no muestran notificacion, " +
-                    "asi que la app no los puede ver ni responder.",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
         }
 
         // --- Anti-spam ---
@@ -224,6 +230,15 @@ private fun ScheduleCard(
             checked = enabled,
             onCheckedChange = onEnabledChange
         )
+
+        if (!enabled) {
+            Text(
+                "Apagado: responde a cualquier hora. Enciendelo para elegir la hora " +
+                    "de inicio, la hora de fin y los dias.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
 
         if (enabled) {
             Row(

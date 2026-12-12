@@ -117,6 +117,7 @@ fun RulesScreen(
             initial = editing,
             knownGroups = knownGroups,
             groupsEnabled = replyToGroups,
+            onEnableGroups = viewModel::enableGroups,
             onDismiss = { showEditor = false },
             onSave = {
                 viewModel.save(it)

@@ -35,7 +35,7 @@ class AppViewModelFactory(private val container: AppContainer) : ViewModelProvid
                 SettingsViewModel(container.settingsRepository, container.replyStateRepository)
 
             modelClass.isAssignableFrom(GroupsViewModel::class.java) ->
-                GroupsViewModel(container.knownGroupRepository)
+                GroupsViewModel(container.knownGroupRepository, container.settingsRepository)
 
             modelClass.isAssignableFrom(LogsViewModel::class.java) ->
                 LogsViewModel(container.logRepository)

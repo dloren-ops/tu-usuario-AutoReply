@@ -5,6 +5,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -16,6 +17,7 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -23,6 +25,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
@@ -43,6 +46,7 @@ fun GroupsScreen(
     modifier: Modifier = Modifier
 ) {
     val groups by viewModel.groups.collectAsStateWithLifecycle()
+    val replyToGroups by viewModel.replyToGroups.collectAsStateWithLifecycle()
     var filter by rememberSaveable { mutableStateOf<GroupCategory?>(null) }
     var search by rememberSaveable { mutableStateOf("") }
 
@@ -62,6 +66,25 @@ fun GroupsScreen(
         item {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text("Grupos", style = MaterialTheme.typography.titleLarge)
+                Card(Modifier.fillMaxWidth()) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(16.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(Modifier.weight(1f)) {
+                            Text("Responder en grupos", style = MaterialTheme.typography.titleSmall)
+                            Text(
+                                if (replyToGroups) "Encendido: las reglas pueden responder en grupos."
+                                else "Apagado: no se responde en ningun grupo.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Switch(checked = replyToGroups, onCheckedChange = viewModel::setReplyToGroups)
+                    }
+                }
                 Text(
                     "Marca cada grupo como Clientes finales, Mayoristas o No enviar. " +
                         "En cada regla eliges a que categorias responde. A los grupos " +
