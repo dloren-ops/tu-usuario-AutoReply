@@ -1,6 +1,7 @@
 package com.autoreply.bot.domain
 
 import com.autoreply.bot.domain.model.AutoReplySettings
+import com.autoreply.bot.domain.model.GroupCategory
 import com.autoreply.bot.domain.model.MatchType
 import com.autoreply.bot.domain.model.ReplyScope
 import com.autoreply.bot.domain.model.Rule
@@ -34,8 +35,9 @@ object ReplyEngine {
         rules: List<Rule>,
         settings: AutoReplySettings,
         isGroup: Boolean,
-        groupId: Long? = null
-    ): Decision? = candidates(message, rules, settings, isGroup, groupId).firstOrNull()
+        groupId: Long? = null,
+        groupCategory: GroupCategory? = null
+    ): Decision? = candidates(message, rules, settings, isGroup, groupId, groupCategory).firstOrNull()
 
     /**
      * Todas las respuestas posibles para un mensaje, en orden de preferencia:
@@ -51,14 +53,18 @@ object ReplyEngine {
         rules: List<Rule>,
         settings: AutoReplySettings,
         isGroup: Boolean,
-        groupId: Long? = null
+        groupId: Long? = null,
+        groupCategory: GroupCategory? = null
     ): List<Decision> {
         val trimmed = message.trim()
         if (trimmed.isEmpty()) return emptyList()
 
+        // Grupos marcados "No enviar": nunca se responde nada (ni reglas ni ausencia).
+        if (isGroup && groupCategory == GroupCategory.DO_NOT_SEND) return emptyList()
+
         // 1) Reglas que coinciden en texto, alcance (grupo/individual) y filtro de grupo.
         val matched = rules.filter {
-            it.enabled && scopeMatches(it.scope, isGroup) && groupAllowed(it, isGroup, groupId) && matches(trimmed, it)
+            it.enabled && scopeMatches(it.scope, isGroup) && groupAllowed(it, isGroup, groupId, groupCategory) && matches(trimmed, it)
         }
         if (matched.isNotEmpty()) return matched.map { Decision(it.response, it) }
 
@@ -72,15 +78,23 @@ object ReplyEngine {
 
     /**
      * Comprueba si el grupo esta permitido por la regla.
-     * - Si allowedGroupIds esta vacio, la regla aplica a todos (comportamiento actual).
      * - Si no es grupo, no se filtra (el scope ya controla eso).
+     * - Si la regla no elige grupos NI categorias, aplica a todos (comportamiento anterior).
+     * - Si elige grupos y/o categorias, aplica al grupo si esta en los grupos
+     *   elegidos O su categoria esta entre las elegidas.
      * - Si groupId es null (grupo no esta aun en la BD), se permite (no bloquear en primer contacto).
      */
-    fun groupAllowed(rule: Rule, isGroup: Boolean, groupId: Long?): Boolean {
-        if (rule.allowedGroupIds.isEmpty()) return true
+    fun groupAllowed(
+        rule: Rule,
+        isGroup: Boolean,
+        groupId: Long?,
+        groupCategory: GroupCategory? = null
+    ): Boolean {
         if (!isGroup) return true
+        if (rule.allowedGroupIds.isEmpty() && rule.allowedCategories.isEmpty()) return true
         if (groupId == null) return true
-        return groupId in rule.allowedGroupIds
+        return groupId in rule.allowedGroupIds ||
+            (groupCategory != null && groupCategory in rule.allowedCategories)
     }
 
     /** Comprueba si el alcance de la regla aplica a este tipo de conversacion. */

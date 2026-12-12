@@ -47,7 +47,9 @@ private fun ruleScopeFrequencyLabel(rule: Rule): String {
         ReplyFrequency.ONCE -> "una vez (hasta reactivar)"
         ReplyFrequency.EVERY_HOURS -> "cada ${rule.everyHours}h"
     }
-    return "$scope - $freq"
+    val cats = if (rule.allowedCategories.isEmpty()) "" else
+        " - " + rule.allowedCategories.sortedBy { it.ordinal }.joinToString(", ") { it.label.lowercase() }
+    return "$scope - $freq$cats"
 }
 
 @OptIn(ExperimentalMaterial3Api::class)

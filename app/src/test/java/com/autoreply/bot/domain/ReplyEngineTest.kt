@@ -1,6 +1,7 @@
 package com.autoreply.bot.domain
 
 import com.autoreply.bot.domain.model.AutoReplySettings
+import com.autoreply.bot.domain.model.GroupCategory
 import com.autoreply.bot.domain.model.MatchType
 import com.autoreply.bot.domain.model.ReplyFrequency
 import com.autoreply.bot.domain.model.ReplyScope
@@ -49,5 +50,54 @@ class ReplyEngineTest {
         assertEquals(ReplyFrequency.EVERY_HOURS, ReplyFrequency.fromStored(null))
         assertEquals(ReplyFrequency.ONCE, ReplyFrequency.fromStored("ONCE"))
         assertEquals(ReplyFrequency.EVERY_HOURS, ReplyFrequency.fromStored("EVERY_HOURS"))
+    }
+
+    @Test
+    fun gruposNoEnviarNuncaRecibenNada() {
+        val todo = Rule(id = 1, keyword = "", response = "R", matchType = MatchType.ANY)
+        val out = ReplyEngine.candidates("hola", listOf(todo), settings, isGroup = true, groupId = 3,
+            groupCategory = GroupCategory.DO_NOT_SEND)
+        assertTrue("ni reglas ni ausencia", out.isEmpty())
+        // En un chat individual la categoria no aplica.
+        assertEquals(1, ReplyEngine.candidates("hola", listOf(todo), settings, isGroup = false).size)
+    }
+
+    @Test
+    fun reglaPorCategoria() {
+        val s = settings.copy(awayMessageEnabled = false)
+        val mayoristas = Rule(id = 1, keyword = "", response = "M", matchType = MatchType.ANY,
+            allowedCategories = setOf(GroupCategory.WHOLESALE))
+        val finales = Rule(id = 2, keyword = "", response = "F", matchType = MatchType.ANY,
+            allowedCategories = setOf(GroupCategory.FINAL_CLIENT))
+        val rules = listOf(mayoristas, finales)
+        assertEquals(listOf("M"), ReplyEngine.candidates("x", rules, s, true, 10, GroupCategory.WHOLESALE).map { it.text })
+        assertEquals(listOf("F"), ReplyEngine.candidates("x", rules, s, true, 11, GroupCategory.FINAL_CLIENT).map { it.text })
+        assertTrue(ReplyEngine.candidates("x", rules, s, true, 12, GroupCategory.NONE).isEmpty())
+    }
+
+    @Test
+    fun categoriaOGrupoElegido() {
+        val s = settings.copy(awayMessageEnabled = false)
+        val r = Rule(id = 1, keyword = "", response = "R", matchType = MatchType.ANY,
+            allowedCategories = setOf(GroupCategory.WHOLESALE), allowedGroupIds = setOf(7L))
+        assertEquals(1, ReplyEngine.candidates("x", listOf(r), s, true, 7, GroupCategory.FINAL_CLIENT).size)
+        assertEquals(1, ReplyEngine.candidates("x", listOf(r), s, true, 8, GroupCategory.WHOLESALE).size)
+        assertTrue(ReplyEngine.candidates("x", listOf(r), s, true, 9, GroupCategory.FINAL_CLIENT).isEmpty())
+    }
+
+    @Test
+    fun reglaSinFiltrosSigueAplicandoATodos() {
+        val s = settings.copy(awayMessageEnabled = false)
+        val r = Rule(id = 1, keyword = "", response = "R", matchType = MatchType.ANY)
+        GroupCategory.entries.filter { it != GroupCategory.DO_NOT_SEND }.forEach { cat ->
+            assertEquals(cat.name, 1, ReplyEngine.candidates("x", listOf(r), s, true, 1, cat).size)
+        }
+    }
+
+    @Test
+    fun categoriasGuardadas() {
+        assertEquals(GroupCategory.NONE, GroupCategory.fromStored(""))
+        assertEquals(GroupCategory.NONE, GroupCategory.fromStored(null))
+        assertEquals(GroupCategory.WHOLESALE, GroupCategory.fromStored("WHOLESALE"))
     }
 }

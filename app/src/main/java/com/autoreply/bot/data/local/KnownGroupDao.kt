@@ -17,6 +17,9 @@ interface KnownGroupDao {
     @Query("SELECT * FROM known_groups WHERE conversationKey = :key LIMIT 1")
     suspend fun getByConversationKey(key: String): KnownGroupEntity?
 
+    @Query("UPDATE known_groups SET category = :category WHERE id = :id")
+    suspend fun setCategory(id: Long, category: String)
+
     @Query("DELETE FROM known_groups WHERE lastSeenAt < :cutoff")
     suspend fun deleteOlderThan(cutoff: Long)
 }

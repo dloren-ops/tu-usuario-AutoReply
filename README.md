@@ -250,6 +250,13 @@ respuesta por cada mensaje. Las reglas y el **mensaje de ausencia** responden:
 
 Las reglas viejas que tenían "Siempre" pasan solas a "Cada ciertas horas".
 
+## 🗂️ Organizar grupos (pestaña Grupos)
+
+Cada grupo detectado se puede marcar como **Clientes finales**, **Mayoristas** o
+**No enviar**. En cada regla elegís a qué categorías responde (sin elegir nada =
+todos los grupos, como antes). A los grupos **No enviar** nunca se les manda nada:
+ni reglas ni mensaje de ausencia.
+
 **Grupos que no aparecen:** un grupo se detecta cuando llega un mensaje suyo con
 notificación visible. Los grupos **silenciados** en WhatsApp no muestran
 notificación, así que la app no los puede ver ni responder.

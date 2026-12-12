@@ -3,6 +3,7 @@ package com.autoreply.bot.data.repository
 import com.autoreply.bot.data.local.KnownGroupDao
 import com.autoreply.bot.data.local.toDomain
 import com.autoreply.bot.data.local.toEntity
+import com.autoreply.bot.domain.model.GroupCategory
 import com.autoreply.bot.domain.model.KnownGroup
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
@@ -20,8 +21,17 @@ class KnownGroupRepository(private val dao: KnownGroupDao) {
      */
     suspend fun upsert(group: KnownGroup) {
         val existing = dao.getByConversationKey(group.conversationKey)
-        val toSave = if (existing != null) group.copy(id = existing.id) else group.copy(id = 0)
+        // La categoria la elige el usuario: nunca la pisa una notificacion nueva.
+        val toSave = if (existing != null) {
+            group.copy(id = existing.id, category = GroupCategory.fromStored(existing.category))
+        } else {
+            group.copy(id = 0)
+        }
         dao.upsert(toSave.toEntity())
+    }
+
+    suspend fun setCategory(groupId: Long, category: GroupCategory) {
+        dao.setCategory(groupId, category.name)
     }
 
     suspend fun getByConversationKey(key: String): KnownGroup? {

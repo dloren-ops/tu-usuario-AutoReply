@@ -22,5 +22,10 @@ data class Rule(
     val everyHours: Int = 24,
     val createdAt: Long = System.currentTimeMillis(),
     /** IDs de grupos permitidos. Si esta vacio, aplica a todos (comportamiento por defecto). */
-    val allowedGroupIds: Set<Long> = emptySet()
+    val allowedGroupIds: Set<Long> = emptySet(),
+    /**
+     * Categorias de grupo en las que aplica (Clientes finales / Mayoristas).
+     * Vacio = sin filtro por categoria. Ver ReplyEngine.groupAllowed.
+     */
+    val allowedCategories: Set<GroupCategory> = emptySet()
 )

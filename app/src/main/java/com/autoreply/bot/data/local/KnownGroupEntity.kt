@@ -3,6 +3,7 @@ package com.autoreply.bot.data.local
 import androidx.room.Entity
 import androidx.room.Index
 import androidx.room.PrimaryKey
+import com.autoreply.bot.domain.model.GroupCategory
 import com.autoreply.bot.domain.model.KnownGroup
 
 @Entity(
@@ -15,7 +16,8 @@ data class KnownGroupEntity(
     val groupName: String,
     val conversationKey: String,
     val lastSeenAt: Long,
-    val communityParent: String? = null
+    val communityParent: String? = null,
+    val category: String = GroupCategory.NONE.name
 )
 
 fun KnownGroupEntity.toDomain(): KnownGroup = KnownGroup(
@@ -24,7 +26,8 @@ fun KnownGroupEntity.toDomain(): KnownGroup = KnownGroup(
     groupName = groupName,
     conversationKey = conversationKey,
     lastSeenAt = lastSeenAt,
-    communityParent = communityParent
+    communityParent = communityParent,
+    category = GroupCategory.fromStored(category)
 )
 
 fun KnownGroup.toEntity(): KnownGroupEntity = KnownGroupEntity(
@@ -33,5 +36,6 @@ fun KnownGroup.toEntity(): KnownGroupEntity = KnownGroupEntity(
     groupName = groupName,
     conversationKey = conversationKey,
     lastSeenAt = lastSeenAt,
-    communityParent = communityParent
+    communityParent = communityParent,
+    category = category.name
 )

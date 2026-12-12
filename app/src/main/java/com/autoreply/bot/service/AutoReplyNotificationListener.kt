@@ -164,10 +164,10 @@ class AutoReplyNotificationListener : NotificationListenerService() {
         // Upsert + lectura del ID van juntos en runBlocking para evitar que se
         // lea antes de guardar. Estamos en el hilo binder del sistema (no el
         // principal) y la operacion de Room es de milisegundos.
-        var groupId: Long? = null
+        var group: KnownGroup? = null
         if (isGroup) {
             val communityParent = extras.getCharSequence(Notification.EXTRA_SUB_TEXT)?.toString()?.trim()
-            groupId = runBlocking {
+            group = runBlocking {
                 app.container.knownGroupRepository.upsert(
                     KnownGroup(
                         packageName = sbn.packageName,
@@ -177,9 +177,11 @@ class AutoReplyNotificationListener : NotificationListenerService() {
                         communityParent = communityParent?.ifBlank { null }
                     )
                 )
-                app.container.knownGroupRepository.getByConversationKey(conversationKey)?.id
+                app.container.knownGroupRepository.getByConversationKey(conversationKey)
             }
         }
+        val groupId = group?.id
+        val groupCategory = group?.category
 
         if (!licenseActive) return
         if (!s.masterEnabled) return
@@ -208,7 +210,8 @@ class AutoReplyNotificationListener : NotificationListenerService() {
         // Respuestas posibles segun reglas + alcance (grupo/individual) + filtro
         // de grupo. Se prueban en orden: si la primera ya respondio a este chat
         // (frecuencia), se intenta la siguiente regla que coincide.
-        val candidates = ReplyEngine.candidates(message, rules, s, isGroup, groupId)
+        // Los grupos "No enviar" no reciben nada (ReplyEngine devuelve lista vacia).
+        val candidates = ReplyEngine.candidates(message, rules, s, isGroup, groupId, groupCategory)
         if (candidates.isEmpty()) return
 
         // Reservar el turno de forma atomica y compartida entre instancias.

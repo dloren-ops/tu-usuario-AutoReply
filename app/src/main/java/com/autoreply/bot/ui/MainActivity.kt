@@ -9,6 +9,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.List
 import androidx.compose.material.icons.automirrored.filled.Chat
 import androidx.compose.material.icons.filled.AdminPanelSettings
+import androidx.compose.material.icons.filled.Groups
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.Icon
@@ -44,6 +45,8 @@ import com.autoreply.bot.service.NotificationAccess
 import com.autoreply.bot.ui.apps.AppSelectionScreen
 import com.autoreply.bot.ui.apps.AppSelectionViewModel
 import com.autoreply.bot.ui.home.HomeScreen
+import com.autoreply.bot.ui.groups.GroupsScreen
+import com.autoreply.bot.ui.groups.GroupsViewModel
 import com.autoreply.bot.ui.home.HomeViewModel
 import com.autoreply.bot.ui.license.LicenseViewModel
 import com.autoreply.bot.ui.logs.LogsScreen
@@ -77,6 +80,7 @@ class MainActivity : ComponentActivity() {
 private enum class Dest(val route: String, val label: String, val icon: ImageVector) {
     HOME("home", "Inicio", Icons.Default.Home),
     RULES("rules", "Reglas", Icons.AutoMirrored.Filled.Chat),
+    GROUPS("groups", "Grupos", Icons.Default.Groups),
     SETTINGS("settings", "Ajustes", Icons.Default.Settings),
     LOGS("logs", "Registro", Icons.AutoMirrored.Filled.List),
     ADMIN("admin", "Admin", Icons.Default.AdminPanelSettings)
@@ -147,6 +151,10 @@ private fun AppRoot(factory: AppViewModelFactory) {
             composable(Dest.RULES.route) {
                 val vm: RulesViewModel = viewModel(factory = factory)
                 RulesScreen(viewModel = vm)
+            }
+            composable(Dest.GROUPS.route) {
+                val vm: GroupsViewModel = viewModel(factory = factory)
+                GroupsScreen(viewModel = vm)
             }
             composable(Dest.SETTINGS.route) {
                 val vm: SettingsViewModel = viewModel(factory = factory)

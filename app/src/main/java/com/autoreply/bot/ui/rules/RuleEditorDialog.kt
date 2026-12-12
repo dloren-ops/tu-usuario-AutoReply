@@ -28,6 +28,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.foundation.text.KeyboardOptions
+import com.autoreply.bot.domain.model.GroupCategory
 import com.autoreply.bot.domain.model.KnownGroup
 import com.autoreply.bot.domain.model.MatchType
 import com.autoreply.bot.domain.model.ReplyFrequency
@@ -51,6 +52,7 @@ fun RuleEditorDialog(
     var frequency by remember { mutableStateOf(initial?.frequency ?: ReplyFrequency.DEFAULT) }
     var everyHours by remember { mutableStateOf((initial?.everyHours ?: 24).toString()) }
     var selectedGroupIds by remember { mutableStateOf(initial?.allowedGroupIds ?: emptySet()) }
+    var selectedCategories by remember { mutableStateOf(initial?.allowedCategories ?: emptySet()) }
 
     val hoursValid = frequency != ReplyFrequency.EVERY_HOURS ||
         (everyHours.toIntOrNull()?.let { it in 1..720 } == true)
@@ -118,6 +120,7 @@ fun RuleEditorDialog(
                                 // Clear group selection when switching to INDIVIDUAL_ONLY
                                 if (sc == ReplyScope.INDIVIDUAL_ONLY) {
                                     selectedGroupIds = emptySet()
+                                    selectedCategories = emptySet()
                                 }
                             },
                             label = { Text(sc.label) }
@@ -136,11 +139,37 @@ fun RuleEditorDialog(
                         )
                     }
                     Text(
-                        text = "Grupos permitidos",
+                        text = "Categorias de grupo",
+                        style = MaterialTheme.typography.titleSmall
+                    )
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        GroupCategory.forRules.forEach { cat ->
+                            FilterChip(
+                                selected = cat in selectedCategories,
+                                onClick = {
+                                    selectedCategories = if (cat in selectedCategories) {
+                                        selectedCategories - cat
+                                    } else {
+                                        selectedCategories + cat
+                                    }
+                                },
+                                label = { Text(cat.label) }
+                            )
+                        }
+                    }
+                    Text(
+                        text = "Los grupos se clasifican en la pestaña Grupos. " +
+                            "A los grupos \"No enviar\" nunca se les responde.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+
+                    Text(
+                        text = "Grupos permitidos (ademas de las categorias)",
                         style = MaterialTheme.typography.titleSmall
                     )
                     Text(
-                        text = "(vacio = todos los grupos)",
+                        text = "(sin categorias ni grupos marcados = todos los grupos)",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -184,6 +213,13 @@ fun RuleEditorDialog(
                                             text = group.groupName,
                                             style = MaterialTheme.typography.bodyMedium
                                         )
+                                        if (group.category != GroupCategory.NONE) {
+                                            Text(
+                                                text = group.category.label,
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.primary
+                                            )
+                                        }
                                         if (group.communityParent != null) {
                                             Text(
                                                 text = "Comunidad: ${group.communityParent}",
@@ -256,7 +292,8 @@ fun RuleEditorDialog(
                         scope = scope,
                         frequency = frequency,
                         everyHours = everyHours.toIntOrNull()?.coerceIn(1, 720) ?: 24,
-                        allowedGroupIds = if (scope == ReplyScope.INDIVIDUAL_ONLY) emptySet() else selectedGroupIds
+                        allowedGroupIds = if (scope == ReplyScope.INDIVIDUAL_ONLY) emptySet() else selectedGroupIds,
+                        allowedCategories = if (scope == ReplyScope.INDIVIDUAL_ONLY) emptySet() else selectedCategories
                     )
                     onSave(rule)
                 }

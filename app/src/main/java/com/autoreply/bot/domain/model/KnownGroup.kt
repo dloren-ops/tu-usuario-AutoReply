@@ -10,5 +10,7 @@ data class KnownGroup(
     val groupName: String,
     val conversationKey: String,
     val lastSeenAt: Long,
-    val communityParent: String? = null
+    val communityParent: String? = null,
+    /** Categoria elegida por el usuario en la pestaña "Grupos". */
+    val category: GroupCategory = GroupCategory.NONE
 )
