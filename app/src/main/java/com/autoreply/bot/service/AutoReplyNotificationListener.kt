@@ -144,8 +144,8 @@ class AutoReplyNotificationListener : NotificationListenerService() {
         val shortcutId = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) notification.shortcutId else null
         val isGroup = ConversationParser.isGroup(groupFlag, conversationTitle, listOf(sbn.tag, shortcutId))
 
-        // Solo nos interesan los chats a los que se puede responder directo.
-        val replyAction = findReplyAction(notification) ?: return
+        // Solo se puede contestar a los chats con boton "Responder" en la notificacion.
+        val replyAction = findReplyAction(notification)
 
         val now = System.currentTimeMillis()
 
@@ -156,7 +156,10 @@ class AutoReplyNotificationListener : NotificationListenerService() {
         } else {
             ConversationParser.cleanName(rawTitle)
         }
-        val contactKey = sbn.packageName + "|" + chatName
+        // En grupos, el anti-spam va por grupo (su clave interna) y no por nombre:
+        // dos grupos con el mismo nombre (p. ej. "Avisos" de dos comunidades)
+        // se bloqueaban entre si.
+        val contactKey = if (isGroup) conversationKey else sbn.packageName + "|" + chatName
 
         // Auto-descubrimiento de grupos: se registra el grupo SIEMPRE que llega
         // un mensaje suyo (aunque las respuestas en grupos esten apagadas o la
@@ -164,10 +167,16 @@ class AutoReplyNotificationListener : NotificationListenerService() {
         // Upsert + lectura del ID van juntos en runBlocking para evitar que se
         // lea antes de guardar. Estamos en el hilo binder del sistema (no el
         // principal) y la operacion de Room es de milisegundos.
+        //
+        // Una notificacion SIN boton "Responder" solo actualiza un grupo que ya
+        // conocemos (asi el usuario ve por que no se respondio); no crea grupos
+        // nuevos, porque puede no ser un mensaje (llamada perdida, etc.).
         var group: KnownGroup? = null
         if (isGroup) {
             val communityParent = extras.getCharSequence(Notification.EXTRA_SUB_TEXT)?.toString()?.trim()
             group = runBlocking {
+                val known = app.container.knownGroupRepository.getByConversationKey(conversationKey)
+                if (replyAction == null && known == null) return@runBlocking null
                 app.container.knownGroupRepository.upsert(
                     KnownGroup(
                         packageName = sbn.packageName,
@@ -183,12 +192,37 @@ class AutoReplyNotificationListener : NotificationListenerService() {
         val groupId = group?.id
         val groupCategory = group?.category
 
-        if (!licenseActive) return
-        if (!s.masterEnabled) return
-        if (!ReplyEngine.isWithinSchedule(s, now)) return
+        // Guarda en el grupo que paso con este mensaje (pestaña "Grupos").
+        fun groupStatus(text: String) {
+            if (groupId == null) return
+            scope.launch { app.container.knownGroupRepository.setStatus(groupId, text, now) }
+        }
+
+        if (replyAction == null) {
+            groupStatus(
+                "No se respondio: esta notificacion no trae la opcion \"Responder\" " +
+                    "(por ejemplo, en el grupo solo pueden escribir los administradores)."
+            )
+            return
+        }
+        if (!licenseActive) {
+            groupStatus("No se respondio: la licencia no esta activa.")
+            return
+        }
+        if (!s.masterEnabled) {
+            groupStatus("No se respondio: las respuestas automaticas estaban apagadas.")
+            return
+        }
+        if (!ReplyEngine.isWithinSchedule(s, now)) {
+            groupStatus("No se respondio: fuera del horario de actividad.")
+            return
+        }
         // Filtro global de grupos (ajuste general). Las reglas tienen ademas su
         // propio alcance (todos/solo grupos/solo individuales).
-        if (isGroup && !s.replyToGroups) return
+        if (isGroup && !s.replyToGroups) {
+            groupStatus("No se respondio: \"Responder en grupos\" esta apagado.")
+            return
+        }
 
         // Ultimo mensaje ENTRANTE (no el nuestro) y su hora real.
         val messageAndStamp = when (val latest = ConversationParser.latestIncoming(readStyleMessages(extras), selfName(extras))) {
@@ -211,12 +245,16 @@ class AutoReplyNotificationListener : NotificationListenerService() {
         // de grupo. Se prueban en orden: si la primera ya respondio a este chat
         // (frecuencia), se intenta la siguiente regla que coincide.
         // Los grupos "No enviar" no reciben nada (ReplyEngine devuelve lista vacia).
-        val candidates = ReplyEngine.candidates(message, rules, s, isGroup, groupId, groupCategory)
-        if (candidates.isEmpty()) return
+        val currentRules = rules
+        val candidates = ReplyEngine.candidates(message, currentRules, s, isGroup, groupId, groupCategory)
+        if (candidates.isEmpty()) {
+            groupStatus(ReplyEngine.explainNoCandidates(message, currentRules, isGroup, groupId, groupCategory))
+            return
+        }
 
         // Reservar el turno de forma atomica y compartida entre instancias.
         // Si no se autoriza (duplicado, cooldown o frecuencia), salimos.
-        val (decision, limit) = ReplyGuard.tryReserveFirst(
+        val reservation = ReplyGuard.tryReserveFirstDetailed(
             conversationKey = conversationKey,
             contactKey = contactKey,
             signature = signature,
@@ -224,12 +262,33 @@ class AutoReplyNotificationListener : NotificationListenerService() {
             cooldownMillis = s.cooldownSeconds * 1000L,
             now = now
         ) ?: return
+        val (decision, limit) = when (reservation) {
+            is ReplyGuard.Reservation.Reserved -> reservation.choice to reservation.limit
+            // Mismo mensaje que ya se respondio (re-publicacion): no cambia el estado.
+            ReplyGuard.Reservation.Duplicate -> return
+            is ReplyGuard.Reservation.Cooldown -> {
+                groupStatus(
+                    "No se respondio: ya se habia respondido en este grupo hace menos de " +
+                        "${s.cooldownSeconds} s (tiempo minimo entre respuestas, en Ajustes)."
+                )
+                return
+            }
+            is ReplyGuard.Reservation.Frequency -> {
+                groupStatus(frequencyStatus(candidates.first(), reservation.nextAllowedAt))
+                return
+            }
+        }
 
         val sent = sendReply(replyAction, decision.text)
         if (!sent) {
             ReplyGuard.rollback(conversationKey, contactKey, limit)
+            groupStatus("No se respondio: WhatsApp no acepto la respuesta (se intentara con el proximo mensaje).")
             return
         }
+        groupStatus(
+            "Respondido" + (decision.rule?.let { " con la regla \"${ReplyEngine.ruleName(it)}\"" }
+                ?: " con el mensaje de ausencia") + "."
+        )
 
         // Persistir el estado de frecuencia (regla o ausencia) + conversacion.
         scope.launch { app.container.replyStateRepository.markReplied(limit.key, now) }
@@ -247,6 +306,19 @@ class AutoReplyNotificationListener : NotificationListenerService() {
                     timestamp = now
                 )
             )
+        }
+    }
+
+    /** Motivo legible cuando la regla ya respondio en este grupo y esta en espera. */
+    private fun frequencyStatus(first: ReplyEngine.Decision, nextAllowedAt: Long?): String {
+        val what = first.rule?.let { "la regla \"${ReplyEngine.ruleName(it)}\"" } ?: "el mensaje de ausencia"
+        return if (nextAllowedAt == null) {
+            "No se respondio: $what ya respondio una vez en este grupo. " +
+                "Para que vuelva a enviar, apagala y prendela."
+        } else {
+            "No se respondio: $what ya respondio en este grupo; vuelve a responder desde el " +
+                java.text.SimpleDateFormat("dd/MM HH:mm", java.util.Locale.getDefault())
+                    .format(java.util.Date(nextAllowedAt)) + "."
         }
     }
 

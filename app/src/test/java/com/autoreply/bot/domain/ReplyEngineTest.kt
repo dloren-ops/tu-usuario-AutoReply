@@ -100,4 +100,37 @@ class ReplyEngineTest {
         assertEquals(GroupCategory.NONE, GroupCategory.fromStored(null))
         assertEquals(GroupCategory.WHOLESALE, GroupCategory.fromStored("WHOLESALE"))
     }
+
+    @Test
+    fun explicaPorQueNoSeRespondioEnUnGrupo() {
+        val sinAusencia = AutoReplySettings(awayMessageEnabled = false)
+        val soloGrupo5 = Rule(
+            id = 1, title = "Precios", keyword = "precio", response = "R",
+            allowedGroupIds = setOf(5L)
+        )
+        // La palabra coincide, pero el grupo 7 no esta marcado en la regla.
+        val noMarcado = ReplyEngine.explainNoCandidates("cual es el precio", listOf(soloGrupo5), true, 7L)
+        assertTrue(noMarcado, noMarcado.contains("no esta marcado") && noMarcado.contains("Precios"))
+        assertTrue(ReplyEngine.candidates("cual es el precio", listOf(soloGrupo5), sinAusencia, true, 7L).isEmpty())
+
+        // El grupo si esta marcado, pero el mensaje no tiene la palabra.
+        val sinPalabra = ReplyEngine.explainNoCandidates("hola", listOf(soloGrupo5), true, 5L)
+        assertTrue(sinPalabra, sinPalabra.contains("palabra clave"))
+
+        // Grupo "No enviar".
+        val noEnviar = ReplyEngine.explainNoCandidates("precio", listOf(soloGrupo5), true, 5L, GroupCategory.DO_NOT_SEND)
+        assertTrue(noEnviar, noEnviar.contains("No enviar"))
+
+        // Ninguna regla encendida para grupos.
+        val soloIndividual = soloGrupo5.copy(scope = ReplyScope.INDIVIDUAL_ONLY)
+        val ninguna = ReplyEngine.explainNoCandidates("precio", listOf(soloIndividual), true, 5L)
+        assertTrue(ninguna, ninguna.contains("ninguna regla encendida"))
+    }
+
+    @Test
+    fun nombreDeLaRegla() {
+        assertEquals("Precios", ReplyEngine.ruleName(Rule(title = " Precios ", keyword = "x", response = "r")))
+        assertEquals("precio", ReplyEngine.ruleName(Rule(keyword = "precio", response = "r")))
+        assertEquals("Cualquier mensaje", ReplyEngine.ruleName(Rule(keyword = "", response = "r", matchType = MatchType.ANY)))
+    }
 }

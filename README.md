@@ -267,6 +267,13 @@ ni reglas ni mensaje de ausencia.
 notificación visible. Los grupos **silenciados** en WhatsApp no muestran
 notificación, así que la app no los puede ver ni responder.
 
+**¿Por qué no respondió en un grupo?** Debajo de cada grupo aparece qué pasó con
+su último mensaje: "Respondido con la regla …" o el motivo por el que no se
+respondió (la regla ya respondió y está en espera por su frecuencia, el grupo no
+está marcado en la regla, el mensaje no tiene la palabra clave, el grupo no
+permite responder desde la notificación, etc.). Si un grupo no cambia su "Último
+mensaje" cuando llega un mensaje, la app no recibió esa notificación.
+
 ## 🗺️ Ideas para el futuro
 
 - Variables en las respuestas (ej. nombre del contacto).

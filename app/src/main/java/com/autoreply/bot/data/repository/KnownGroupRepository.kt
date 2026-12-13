@@ -20,18 +20,28 @@ class KnownGroupRepository(private val dao: KnownGroupDao) {
      * actualizacion no encontraba la fila y el nombre quedaba viejo para siempre.
      */
     suspend fun upsert(group: KnownGroup) {
-        val existing = dao.getByConversationKey(group.conversationKey)
-        // La categoria la elige el usuario: nunca la pisa una notificacion nueva.
-        val toSave = if (existing != null) {
-            group.copy(id = existing.id, category = GroupCategory.fromStored(existing.category))
-        } else {
-            group.copy(id = 0)
+        // Se actualiza solo lo que trae la notificacion, en una sola orden: la
+        // categoria (la elige el usuario) y el ultimo resultado nunca se pisan,
+        // aunque se esten guardando al mismo tiempo.
+        val updated = dao.updateFromNotification(
+            conversationKey = group.conversationKey,
+            packageName = group.packageName,
+            groupName = group.groupName,
+            lastSeenAt = group.lastSeenAt,
+            communityParent = group.communityParent
+        )
+        if (updated == 0) {
+            dao.insertIfNew(group.copy(id = 0).toEntity())
         }
-        dao.upsert(toSave.toEntity())
     }
 
     suspend fun setCategory(groupId: Long, category: GroupCategory) {
         dao.setCategory(groupId, category.name)
+    }
+
+    /** Guarda que paso con el ultimo mensaje del grupo (ver KnownGroup.lastStatus). */
+    suspend fun setStatus(groupId: Long, status: String, at: Long) {
+        dao.setStatus(groupId, status, at)
     }
 
     suspend fun getByConversationKey(key: String): KnownGroup? {

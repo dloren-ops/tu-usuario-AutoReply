@@ -38,6 +38,28 @@ object ReplyGuard {
         val everyHours: Int
     )
 
+    /** Resultado detallado de [tryReserveFirstDetailed]. */
+    sealed interface Reservation<out T> {
+        /** Se puede responder: opcion elegida y su limite (ya reservado). */
+        data class Reserved<T>(val choice: T, val limit: FrequencyLimit) : Reservation<T>
+
+        /**
+         * Es el mismo mensaje al que ya se respondio (o una re-publicacion de la
+         * notificacion segundos despues): no es un mensaje nuevo.
+         */
+        data object Duplicate : Reservation<Nothing>
+
+        /** Espera anti-spam entre respuestas al mismo chat. [waitMillis] lo que falta. */
+        data class Cooldown(val waitMillis: Long) : Reservation<Nothing>
+
+        /**
+         * Todas las respuestas posibles ya se enviaron a este chat y estan en
+         * espera por su frecuencia. [nextAllowedAt] = cuando vuelve a poder
+         * responder, o null si es "una vez (hasta reactivar)".
+         */
+        data class Frequency(val nextAllowedAt: Long?) : Reservation<Nothing>
+    }
+
     /** Huella del ultimo mensaje respondido, por conversacion. */
     private val lastRepliedSignature = ConcurrentHashMap<String, String>()
 
@@ -135,25 +157,51 @@ object ReplyGuard {
         cooldownMillis: Long,
         now: Long
     ): Pair<T, FrequencyLimit>? {
+        val result = tryReserveFirstDetailed(conversationKey, contactKey, signature, options, cooldownMillis, now)
+        return (result as? Reservation.Reserved)?.let { it.choice to it.limit }
+    }
+
+    /**
+     * Igual que [tryReserveFirst], pero si NO se debe responder dice el motivo
+     * (para mostrarlo en la pestaña "Grupos"). Devuelve null solo si no hay
+     * ninguna opcion.
+     */
+    @Synchronized
+    fun <T> tryReserveFirstDetailed(
+        conversationKey: String,
+        contactKey: String,
+        signature: String,
+        options: List<Pair<T, FrequencyLimit>>,
+        cooldownMillis: Long,
+        now: Long
+    ): Reservation<T>? {
         if (options.isEmpty()) return null
 
         // 1) De-duplicado por HUELLA: si ya respondimos a este mismo mensaje
         // (misma huella) en esta conversacion, no repetir. Esto mata el
         // duplicado por re-publicacion al enviarse nuestra respuesta.
-        if (lastRepliedSignature[conversationKey] == signature) return null
+        if (lastRepliedSignature[conversationKey] == signature) return Reservation.Duplicate
 
         // 2) Ventana dura por conversacion: ademas, nunca respondemos dos veces
         // a la misma conversacion en menos de HARD_DEDUP_WINDOW_MS (respaldo).
         val lastConv = lastReplyTime[conversationKey]
-        if (lastConv != null && now - lastConv < HARD_DEDUP_WINDOW_MS) return null
+        if (lastConv != null && now - lastConv < HARD_DEDUP_WINDOW_MS) return Reservation.Duplicate
 
         // 3) Cooldown configurable por contacto (anti-spam del usuario).
         val lastContact = lastReplyByContact[contactKey]
-        if (lastContact != null && now - lastContact < cooldownMillis) return null
+        if (lastContact != null && now - lastContact < cooldownMillis) {
+            return Reservation.Cooldown(cooldownMillis - (now - lastContact))
+        }
 
         // 4) Frecuencia (una vez / cada X horas) por conversacion: la primera
         // opcion que no este en espera.
-        val chosen = options.firstOrNull { (_, limit) -> frequencyAllows(limit, now) } ?: return null
+        val chosen = options.firstOrNull { (_, limit) -> frequencyAllows(limit, now) }
+        if (chosen == null) {
+            // Cuando vuelve a poder responder: la opcion que se libere antes.
+            // Si alguna es "una vez" y ninguna "cada X horas", no hay fecha.
+            val next = options.mapNotNull { (_, limit) -> nextAllowedAt(limit) }.minOrNull()
+            return Reservation.Frequency(next)
+        }
 
         // Reservar el turno YA (antes de enviar).
         lastRepliedSignature[conversationKey] = signature
@@ -162,7 +210,16 @@ object ReplyGuard {
         freqState[chosen.second.key] = now
 
         pruneIfNeeded(now)
-        return chosen
+        return Reservation.Reserved(chosen.first, chosen.second)
+    }
+
+    /** Cuando vuelve a poder responder esta opcion; null si es "una vez" o nunca respondio. */
+    private fun nextAllowedAt(limit: FrequencyLimit): Long? {
+        val last = freqState[limit.key] ?: return null
+        return when (limit.frequency) {
+            ReplyFrequency.ONCE -> null
+            ReplyFrequency.EVERY_HOURS -> last + limit.everyHours.coerceAtLeast(1) * 3_600_000L
+        }
     }
 
     private fun frequencyAllows(limit: FrequencyLimit, now: Long): Boolean {

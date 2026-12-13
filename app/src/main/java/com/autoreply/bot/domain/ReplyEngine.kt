@@ -77,6 +77,46 @@ object ReplyEngine {
     }
 
     /**
+     * Explica, en palabras simples, por que [candidates] no dio ninguna respuesta
+     * para este mensaje. Se muestra en la pestaña "Grupos" para que el usuario
+     * sepa por que un grupo no recibio el mensaje.
+     */
+    fun explainNoCandidates(
+        message: String,
+        rules: List<Rule>,
+        isGroup: Boolean,
+        groupId: Long? = null,
+        groupCategory: GroupCategory? = null
+    ): String {
+        val trimmed = message.trim()
+        if (isGroup && groupCategory == GroupCategory.DO_NOT_SEND) {
+            return "No se respondio: el grupo esta en \"No enviar\"."
+        }
+        val active = rules.filter { it.enabled && scopeMatches(it.scope, isGroup) }
+        if (active.isEmpty()) {
+            return if (isGroup) {
+                "No se respondio: ninguna regla encendida responde en grupos."
+            } else {
+                "No se respondio: ninguna regla encendida responde en chats individuales."
+            }
+        }
+        // La palabra coincide, pero el grupo no esta elegido en la regla.
+        val blockedByGroup = active.firstOrNull {
+            matches(trimmed, it) && !groupAllowed(it, isGroup, groupId, groupCategory)
+        }
+        if (blockedByGroup != null) {
+            return "No se respondio: este grupo no esta marcado en la regla " +
+                "\"${ruleName(blockedByGroup)}\" (ni por grupo ni por categoria)."
+        }
+        return "No se respondio: el mensaje no tiene la palabra clave de ninguna regla " +
+            "para este grupo, y el mensaje de ausencia esta apagado."
+    }
+
+    /** Nombre corto de una regla para mostrarlo al usuario. */
+    fun ruleName(rule: Rule): String =
+        rule.title.trim().ifBlank { rule.keyword.trim().ifBlank { "Cualquier mensaje" } }
+
+    /**
      * Comprueba si el grupo esta permitido por la regla.
      * - Si no es grupo, no se filtra (el scope ya controla eso).
      * - Si la regla no elige grupos NI categorias, aplica a todos (comportamiento anterior).

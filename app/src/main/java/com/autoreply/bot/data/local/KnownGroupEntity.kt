@@ -17,7 +17,9 @@ data class KnownGroupEntity(
     val conversationKey: String,
     val lastSeenAt: Long,
     val communityParent: String? = null,
-    val category: String = GroupCategory.NONE.name
+    val category: String = GroupCategory.NONE.name,
+    val lastStatus: String? = null,
+    val lastStatusAt: Long = 0L
 )
 
 fun KnownGroupEntity.toDomain(): KnownGroup = KnownGroup(
@@ -27,7 +29,9 @@ fun KnownGroupEntity.toDomain(): KnownGroup = KnownGroup(
     conversationKey = conversationKey,
     lastSeenAt = lastSeenAt,
     communityParent = communityParent,
-    category = GroupCategory.fromStored(category)
+    category = GroupCategory.fromStored(category),
+    lastStatus = lastStatus,
+    lastStatusAt = lastStatusAt
 )
 
 fun KnownGroup.toEntity(): KnownGroupEntity = KnownGroupEntity(
@@ -37,5 +41,7 @@ fun KnownGroup.toEntity(): KnownGroupEntity = KnownGroupEntity(
     conversationKey = conversationKey,
     lastSeenAt = lastSeenAt,
     communityParent = communityParent,
-    category = category.name
+    category = category.name,
+    lastStatus = lastStatus,
+    lastStatusAt = lastStatusAt
 )

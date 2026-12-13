@@ -88,7 +88,8 @@ fun GroupsScreen(
                 Text(
                     "Marca cada grupo como Clientes finales, Mayoristas o No enviar. " +
                         "En cada regla eliges a que categorias responde. A los grupos " +
-                        "\"No enviar\" nunca se les manda nada.",
+                        "\"No enviar\" nunca se les manda nada. Debajo de cada grupo " +
+                        "aparece si se respondio su ultimo mensaje o por que no.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -157,6 +158,15 @@ private fun GroupItem(group: KnownGroup, onCategory: (GroupCategory) -> Unit) {
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
+            // Que paso con el ultimo mensaje: respondido o por que no.
+            group.lastStatus?.let { status ->
+                val replied = status.startsWith("Respondido")
+                Text(
+                    "${TimeFormat.formatTimestamp(group.lastStatusAt)}: $status",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = if (replied) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error
+                )
+            }
             FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 listOf(GroupCategory.FINAL_CLIENT, GroupCategory.WHOLESALE, GroupCategory.DO_NOT_SEND)
                     .forEach { cat ->

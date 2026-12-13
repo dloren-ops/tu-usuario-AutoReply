@@ -8,6 +8,7 @@ import com.autoreply.bot.domain.model.Rule
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 
@@ -106,5 +107,41 @@ class ReplyGuardTest {
         assertNull(reserve(away, s, "b|2", 1_000_000 + hour))
         ReplyGuard.resetAway()
         assertNotNull(reserve(away, s, "c|3", 1_000_000 + 2 * hour))
+    }
+
+    @Test
+    fun dicePorQueNoResponde() {
+        val s = AutoReplySettings()
+        val rule = Rule(id = 9, keyword = "", response = "R", matchType = MatchType.ANY,
+            frequency = ReplyFrequency.EVERY_HOURS, everyHours = 2)
+        val options = listOf(ReplyEngine.Decision("R", rule)).map { it to ReplyGuard.limitFor(it, s, conv) }
+        fun detailed(signature: String, now: Long, cooldown: Long = 0) = ReplyGuard.tryReserveFirstDetailed(
+            conv, conv, signature, options, cooldown, now
+        )
+
+        val t0 = 1_000_000L
+        assertTrue(detailed("a|1", t0) is ReplyGuard.Reservation.Reserved)
+        // Mismo mensaje otra vez: duplicado (no es un mensaje nuevo).
+        assertEquals(ReplyGuard.Reservation.Duplicate, detailed("a|1", t0 + 60_000))
+        // Mensaje nuevo con anti-spam de 5 min: espera.
+        assertTrue(detailed("b|2", t0 + 60_000, cooldown = 300_000) is ReplyGuard.Reservation.Cooldown)
+        // Mensaje nuevo sin anti-spam: la regla espera 2 horas desde t0.
+        val freq = detailed("c|3", t0 + hour)
+        assertEquals(ReplyGuard.Reservation.Frequency(t0 + 2 * hour), freq)
+        // Pasadas las 2 horas vuelve a responder.
+        assertTrue(detailed("d|4", t0 + 2 * hour) is ReplyGuard.Reservation.Reserved)
+    }
+
+    @Test
+    fun unaVezNoTieneFechaDeVuelta() {
+        val s = AutoReplySettings()
+        val rule = Rule(id = 10, keyword = "", response = "R", matchType = MatchType.ANY,
+            frequency = ReplyFrequency.ONCE)
+        val options = listOf(ReplyEngine.Decision("R", rule)).map { it to ReplyGuard.limitFor(it, s, conv) }
+        assertTrue(ReplyGuard.tryReserveFirstDetailed(conv, conv, "a|1", options, 0, 1_000_000) is ReplyGuard.Reservation.Reserved)
+        assertEquals(
+            ReplyGuard.Reservation.Frequency(null),
+            ReplyGuard.tryReserveFirstDetailed(conv, conv, "b|2", options, 0, 1_000_000 + 100 * hour)
+        )
     }
 }
