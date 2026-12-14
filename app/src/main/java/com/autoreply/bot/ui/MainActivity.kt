@@ -24,6 +24,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -41,6 +42,7 @@ import androidx.navigation.compose.rememberNavController
 import com.autoreply.bot.AutoReplyApp
 import com.autoreply.bot.BuildConfig
 import com.autoreply.bot.admin.AdminTools
+import com.autoreply.bot.service.ListenerStatus
 import com.autoreply.bot.service.NotificationAccess
 import com.autoreply.bot.ui.apps.AppSelectionScreen
 import com.autoreply.bot.ui.apps.AppSelectionViewModel
@@ -57,6 +59,8 @@ import com.autoreply.bot.ui.settings.SettingsScreen
 import com.autoreply.bot.ui.settings.SettingsViewModel
 import com.autoreply.bot.ui.update.UpdateViewModel
 import com.autoreply.bot.ui.theme.AutoReplyTheme
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
 
@@ -94,10 +98,20 @@ private fun AppRoot(factory: AppViewModelFactory) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
     var permissionGranted by remember { mutableStateOf(NotificationAccess.isEnabled(context)) }
+    val scope = rememberCoroutineScope()
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
                 permissionGranted = NotificationAccess.isEnabled(context)
+                // Permiso concedido pero el lector de notificaciones desconectado
+                // (pasa en algunos telefonos tras actualizar la app): reconectarlo.
+                // Se espera un poco porque al abrir la app puede estar conectandose.
+                scope.launch {
+                    delay(3_000)
+                    if (NotificationAccess.isEnabled(context) && !ListenerStatus.connected.value) {
+                        NotificationAccess.forceRebind(context)
+                    }
+                }
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
@@ -145,7 +159,8 @@ private fun AppRoot(factory: AppViewModelFactory) {
                     permissionGranted = permissionGranted,
                     onOpenPermissionSettings = {
                         context.startActivity(NotificationAccess.settingsIntent())
-                    }
+                    },
+                    onReconnect = { NotificationAccess.forceRebind(context) }
                 )
             }
             composable(Dest.RULES.route) {

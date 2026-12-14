@@ -100,6 +100,7 @@ class AutoReplyNotificationListener : NotificationListenerService() {
 
     override fun onListenerConnected() {
         super.onListenerConnected()
+        ListenerStatus.setConnected(true)
         // Cada vez que Android (re)conecta el servicio: si estuvo un rato sin
         // funcionar, ponerse al dia con lo que llego mientras tanto.
         checkForSleepGap()
@@ -233,6 +234,7 @@ class AutoReplyNotificationListener : NotificationListenerService() {
     }
 
     override fun onNotificationPosted(sbn: StatusBarNotification) {
+        ListenerStatus.notificationReceived(System.currentTimeMillis())
         try {
             handleNotification(sbn)
         } catch (t: Throwable) {
@@ -250,10 +252,6 @@ class AutoReplyNotificationListener : NotificationListenerService() {
         if (sbn.packageName == packageName) return false
 
         val s = settings
-        if (sbn.packageName in s.excludedPackages) return false
-        // Filtro por apps: si esta activo el modo restringido, solo respondemos
-        // a las apps que el usuario eligio explicitamente.
-        if (s.restrictToApps && sbn.packageName !in s.allowedPackages) return false
 
         val notification = sbn.notification ?: return false
 
@@ -302,6 +300,17 @@ class AutoReplyNotificationListener : NotificationListenerService() {
         }
         fun diag(result: String) {
             diagId?.let { NotificationDiagnostics.setResult(it, result) }
+        }
+
+        if (sbn.packageName in s.excludedPackages) {
+            diag("Esta app esta excluida en Ajustes.")
+            return false
+        }
+        // Filtro por apps: si esta activo el modo restringido, solo respondemos
+        // a las apps que el usuario eligio explicitamente.
+        if (s.restrictToApps && sbn.packageName !in s.allowedPackages) {
+            diag("Esta app no esta elegida en \"Apps a las que responder\" (Ajustes).")
+            return false
         }
 
         // Saltar resumenes de grupo: en grupos, WhatsApp publica una notificacion
@@ -620,6 +629,7 @@ class AutoReplyNotificationListener : NotificationListenerService() {
 
     override fun onListenerDisconnected() {
         super.onListenerDisconnected()
+        ListenerStatus.setConnected(false)
         // Algunos telefonos desconectan el servicio y no lo vuelven a conectar
         // solos (deja de responder "de la nada"). Pedimos que lo reconecten.
         try {
@@ -633,6 +643,7 @@ class AutoReplyNotificationListener : NotificationListenerService() {
 
     override fun onDestroy() {
         super.onDestroy()
+        ListenerStatus.setConnected(false)
         scope.cancel()
     }
 
