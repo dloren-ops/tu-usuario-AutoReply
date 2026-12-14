@@ -3,6 +3,7 @@ package com.autoreply.bot.data.repository
 import com.autoreply.bot.data.local.KnownGroupDao
 import com.autoreply.bot.data.local.toDomain
 import com.autoreply.bot.data.local.toEntity
+import com.autoreply.bot.domain.ConversationParser
 import com.autoreply.bot.domain.model.GroupCategory
 import com.autoreply.bot.domain.model.KnownGroup
 import kotlinx.coroutines.flow.Flow
@@ -49,11 +50,22 @@ class KnownGroupRepository(private val dao: KnownGroupDao) {
         if (stableKey != legacyKey && dao.getByConversationKey(stableKey) == null) {
             val old = dao.getByConversationKey(legacyKey)
                 ?.takeIf { !it.conversationKey.contains(STABLE_MARK) }
-                ?: dao.findLegacyByName(group.packageName, group.groupName).firstOrNull()
+                ?: findLegacyByName(group.packageName, group.groupName)
             if (old != null) dao.setConversationKey(old.id, stableKey)
         }
         upsert(group)
         return getByConversationKey(stableKey)
+    }
+
+    /**
+     * Grupo guardado con la identificacion vieja cuyo nombre, ya limpio, es el
+     * mismo. Las versiones viejas guardaban nombres como
+     * "Grupo (28 mensajes): ~ Persona"; se comparan sin contador ni remitente.
+     */
+    private suspend fun findLegacyByName(packageName: String, groupName: String): KnownGroupEntity? {
+        val wanted = ConversationParser.comparableGroupName(groupName)
+        if (wanted.isEmpty()) return null
+        return dao.findLegacy(packageName).firstOrNull { ConversationParser.comparableGroupName(it.groupName) == wanted }
     }
 
     suspend fun setCategory(groupId: Long, category: GroupCategory) {

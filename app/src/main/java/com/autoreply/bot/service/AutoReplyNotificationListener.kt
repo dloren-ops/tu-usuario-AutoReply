@@ -261,11 +261,6 @@ class AutoReplyNotificationListener : NotificationListenerService() {
         // (lo anterior ya se habia visto).
         if (scan is PendingScan.CatchUp && sbn.postTime < scan.since) return false
 
-        // Saltar resumenes de grupo: en grupos, WhatsApp publica una notificacion
-        // "resumen" ademas de la del mensaje. Si respondieramos a ambas saldria
-        // duplicado. Solo procesamos la notificacion concreta del mensaje.
-        if (notification.flags and Notification.FLAG_GROUP_SUMMARY != 0) return false
-
         val extras = notification.extras ?: return false
         val rawTitle = extras.getCharSequence(Notification.EXTRA_TITLE)?.toString()?.trim().orEmpty()
 
@@ -282,6 +277,40 @@ class AutoReplyNotificationListener : NotificationListenerService() {
 
         // Solo se puede contestar a los chats con boton "Responder" en la notificacion.
         val replyAction = findReplyAction(notification)
+        val isSummary = notification.flags and Notification.FLAG_GROUP_SUMMARY != 0
+
+        // Diagnostico (Registro > Notificaciones): que llego y que se hizo.
+        // Solo las que llegan de verdad, no los repasos.
+        val diagId: Long? = if (scan == null) {
+            NotificationDiagnostics.add(
+                NotificationDiagnostics.Entry(
+                    id = 0,
+                    time = System.currentTimeMillis(),
+                    packageName = sbn.packageName,
+                    title = rawTitle,
+                    conversationTitle = conversationTitle,
+                    groupFlag = groupFlag,
+                    isGroup = isGroup,
+                    ids = listOfNotNull(sbn.tag, shortcutId).distinct().joinToString(" / ").ifBlank { "(sin id)" },
+                    hasReplyAction = replyAction != null,
+                    isSummary = isSummary,
+                    result = "Revisada"
+                )
+            )
+        } else {
+            null
+        }
+        fun diag(result: String) {
+            diagId?.let { NotificationDiagnostics.setResult(it, result) }
+        }
+
+        // Saltar resumenes de grupo: en grupos, WhatsApp publica una notificacion
+        // "resumen" ademas de la del mensaje. Si respondieramos a ambas saldria
+        // duplicado. Solo procesamos la notificacion concreta del mensaje.
+        if (isSummary) {
+            diag("Resumen de la app (se ignora; se usa la notificacion de cada chat).")
+            return false
+        }
 
         val now = System.currentTimeMillis()
 
@@ -343,6 +372,7 @@ class AutoReplyNotificationListener : NotificationListenerService() {
 
         // Guarda en el grupo que paso con este mensaje (pestaña "Grupos").
         fun groupStatus(text: String) {
+            diag(text)
             if (groupId == null) return
             scope.launch { app.container.knownGroupRepository.setStatus(groupId, text, now) }
         }
@@ -376,13 +406,19 @@ class AutoReplyNotificationListener : NotificationListenerService() {
         // Ultimo mensaje ENTRANTE (no el nuestro) y su hora real.
         val messageAndStamp = when (val latest = ConversationParser.latestIncoming(readStyleMessages(extras), selfName(extras))) {
             // Lo ultimo del chat es nuestra propia respuesta: nada nuevo.
-            ConversationParser.Latest.OwnMessageLast -> return false
+            ConversationParser.Latest.OwnMessageLast -> {
+                diag("Lo ultimo del chat es un mensaje tuyo: nada nuevo que responder.")
+                return false
+            }
             is ConversationParser.Latest.Incoming -> latest.text to latest.time
             ConversationParser.Latest.NoStyle -> extractMessage(extras) to fallbackTimestamp(sbn)
         }
         val message = messageAndStamp.first
         val messageStamp = messageAndStamp.second
-        if (message.isBlank()) return false
+        if (message.isBlank()) {
+            diag("La notificacion no trae texto de mensaje.")
+            return false
+        }
 
         // HUELLA del mensaje entrante = texto + hora real del mensaje. Es estable:
         // si WhatsApp re-publica la notificacion (p. ej. al enviarse nuestra
@@ -423,7 +459,10 @@ class AutoReplyNotificationListener : NotificationListenerService() {
         val (decision, limit) = when (reservation) {
             is ReplyGuard.Reservation.Reserved -> reservation.choice to reservation.limit
             // Mismo mensaje que ya se respondio (re-publicacion): no cambia el estado.
-            ReplyGuard.Reservation.Duplicate -> return false
+            ReplyGuard.Reservation.Duplicate -> {
+                diag("Mismo mensaje que ya se respondio (WhatsApp actualizo la notificacion).")
+                return false
+            }
             is ReplyGuard.Reservation.Cooldown -> {
                 groupStatus(
                     "No se respondio: ya se habia respondido en este grupo hace menos de " +

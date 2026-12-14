@@ -80,6 +80,16 @@ object ConversationParser {
         return if (idx > 0) cleanTitle.substring(0, idx).trim() else cleanTitle
     }
 
+    /**
+     * Nombre de grupo para COMPARAR: sin "(N mensajes)", sin ": Remitente", sin
+     * espacios dobles ni mayusculas. Las versiones viejas guardaban nombres como
+     * "Grupo  (28 mensajes): ~ Persona", que asi coinciden con "Grupo".
+     */
+    fun comparableGroupName(name: String): String =
+        groupName(null, name).replace(spacesRegex, " ").trim().lowercase()
+
+    private val spacesRegex = Regex("\\s+")
+
     private val counterRegex = Regex(
         """\s*\(\s*\d+\s+(mensajes?|messages?|mensagens?|nuevos?|new)[^)]*\)""",
         RegexOption.IGNORE_CASE

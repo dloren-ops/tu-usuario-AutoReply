@@ -127,4 +127,19 @@ class ConversationParserTest {
         assertNull(ConversationParser.chatId(listOf(null, "conversation_1")))
         assertNull(ConversationParser.chatId(emptyList()))
     }
+
+    @Test
+    fun nombreViejoDeGrupoCoincideConElNuevo() {
+        // Asi lo guardaban las versiones viejas (captura del dueño).
+        val viejo = "TRUEQUES APIA #2  (28 mensajes): ~ Héctor"
+        assertEquals("trueques apia #2", ConversationParser.comparableGroupName(viejo))
+        assertEquals(
+            ConversationParser.comparableGroupName("TRUEQUES APIA #2"),
+            ConversationParser.comparableGroupName(viejo)
+        )
+        assertTrue(
+            ConversationParser.comparableGroupName("Ofertas Pamplona") !=
+                ConversationParser.comparableGroupName("TRUEQUES APIA #2")
+        )
+    }
 }

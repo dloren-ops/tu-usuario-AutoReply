@@ -45,14 +45,14 @@ interface KnownGroupDao {
     suspend fun setCategory(id: Long, category: String)
 
     /**
-     * Grupos con ese nombre que aun usan la identificacion vieja (numero interno
-     * de la notificacion, sin "|chat:"). Sirve para pasarlos a la permanente.
+     * Grupos de esa app que aun usan la identificacion vieja (numero interno de
+     * la notificacion, sin "|chat:"). Sirve para pasarlos a la permanente.
      */
     @Query(
-        "SELECT * FROM known_groups WHERE packageName = :packageName AND groupName = :groupName " +
+        "SELECT * FROM known_groups WHERE packageName = :packageName " +
             "AND conversationKey NOT LIKE '%|chat:%' ORDER BY id"
     )
-    suspend fun findLegacyByName(packageName: String, groupName: String): List<KnownGroupEntity>
+    suspend fun findLegacy(packageName: String): List<KnownGroupEntity>
 
     @Query("UPDATE known_groups SET conversationKey = :key WHERE id = :id")
     suspend fun setConversationKey(id: Long, key: String)
