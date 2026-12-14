@@ -137,39 +137,58 @@ private fun ReceivedItem(entry: NotificationDiagnostics.Entry) {
                 .padding(12.dp),
             verticalArrangement = Arrangement.spacedBy(2.dp)
         ) {
-            Text(entry.title.ifBlank { "(sin titulo)" }, style = MaterialTheme.typography.titleSmall)
-            Text(
-                "${TimeFormat.formatTimestamp(entry.time)} - ${entry.packageName}",
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-            val flag = when (entry.groupFlag) {
-                true -> "si"
-                false -> "no"
-                null -> "no la manda"
+            if (entry.isSummary) {
+                // El "resumen" que WhatsApp pone encima de sus notificaciones
+                // (titulo "WA Business" / "WhatsApp"): no es un chat ni un grupo.
+                Text(
+                    "Resumen de WhatsApp (no es un chat)",
+                    style = MaterialTheme.typography.titleSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Text(
+                    "${TimeFormat.formatTimestamp(entry.time)} - Es el aviso general que agrupa los " +
+                        "chats; cada mensaje llega aparte con el nombre de su grupo.",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            } else {
+                ReceivedDetails(entry)
             }
-            Text(
-                "Grupo: ${if (entry.isGroup) "SI" else "no"} (marca de la app: $flag)" +
-                    (entry.conversationTitle?.let { " - Conversacion: $it" } ?: ""),
-                style = MaterialTheme.typography.bodySmall
-            )
-            Text(
-                "Opcion Responder: ${if (entry.hasReplyAction) "si" else "NO"}" +
-                    (if (entry.isSummary) " - Es resumen" else "") +
-                    " - Id: ${entry.ids}",
-                style = MaterialTheme.typography.bodySmall
-            )
-            Text(
-                entry.result,
-                style = MaterialTheme.typography.bodySmall,
-                color = if (entry.result.startsWith("Respondido")) {
-                    MaterialTheme.colorScheme.primary
-                } else {
-                    MaterialTheme.colorScheme.error
-                }
-            )
         }
     }
+}
+
+@Composable
+private fun ReceivedDetails(entry: NotificationDiagnostics.Entry) {
+    Text(entry.title.ifBlank { "(sin titulo)" }, style = MaterialTheme.typography.titleSmall)
+    Text(
+        "${TimeFormat.formatTimestamp(entry.time)} - ${entry.packageName}",
+        style = MaterialTheme.typography.labelSmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant
+    )
+    val flag = when (entry.groupFlag) {
+        true -> "si"
+        false -> "no"
+        null -> "no la manda"
+    }
+    Text(
+        "Grupo: ${if (entry.isGroup) "SI" else "no"} (marca de la app: $flag)" +
+            (entry.conversationTitle?.let { " - Conversacion: $it" } ?: ""),
+        style = MaterialTheme.typography.bodySmall
+    )
+    Text(
+        "Opcion Responder: ${if (entry.hasReplyAction) "si" else "NO"} - Id: ${entry.ids}",
+        style = MaterialTheme.typography.bodySmall
+    )
+    Text(
+        entry.result,
+        style = MaterialTheme.typography.bodySmall,
+        color = if (entry.result.startsWith("Respondido")) {
+            MaterialTheme.colorScheme.primary
+        } else {
+            MaterialTheme.colorScheme.error
+        }
+    )
 }
 
 @Composable
