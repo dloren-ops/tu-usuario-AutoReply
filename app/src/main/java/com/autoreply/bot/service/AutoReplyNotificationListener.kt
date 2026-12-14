@@ -12,6 +12,7 @@ import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
 import android.util.Log
 import com.autoreply.bot.AutoReplyApp
+import com.autoreply.bot.data.repository.KnownGroupRepository
 import com.autoreply.bot.domain.ConversationParser
 import com.autoreply.bot.domain.ReplyEngine
 import com.autoreply.bot.domain.model.AutoReplySettings
@@ -22,6 +23,7 @@ import com.autoreply.bot.domain.model.Rule
 import com.autoreply.bot.license.LicenseManager
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
@@ -82,10 +84,25 @@ class AutoReplyNotificationListener : NotificationListenerService() {
 
         /** Se prendio el mensaje de ausencia: solo el. */
         data object Away : PendingScan
+
+        /**
+         * La app estuvo dormida (el telefono la congelo o la cerro): se revisan
+         * los mensajes que llegaron desde [since] y no se pudieron ver.
+         */
+        data class CatchUp(val since: Long) : PendingScan
     }
+
+    /** Carga del estado de frecuencia guardado (los repasos esperan a que termine). */
+    @Volatile
+    private var frequencyPreload: Job? = null
+
+    private val heartbeatPrefs by lazy { getSharedPreferences(HEARTBEAT_PREFS, MODE_PRIVATE) }
 
     override fun onListenerConnected() {
         super.onListenerConnected()
+        // Cada vez que Android (re)conecta el servicio: si estuvo un rato sin
+        // funcionar, ponerse al dia con lo que llego mientras tanto.
+        checkForSleepGap()
         if (observersStarted) return
         observersStarted = true
         // Observar ajustes y reglas mientras el servicio este vivo.
@@ -121,13 +138,38 @@ class AutoReplyNotificationListener : NotificationListenerService() {
             .launchIn(scope)
 
         // Precargar el estado de frecuencia persistido en el guard estatico.
-        scope.launch {
+        frequencyPreload = scope.launch {
             val map = app.container.replyStateRepository.getAll()
                 .associate { it.key to it.lastReplyAt }
             ReplyGuard.preloadFrequency(map)
         }
 
         observeLicense()
+
+        // Latido: cada minuto anota que la app esta funcionando. Si entre dos
+        // latidos paso mucho mas tiempo, el telefono la tuvo congelada.
+        scope.launch {
+            while (isActive) {
+                delay(HEARTBEAT_INTERVAL_MS)
+                checkForSleepGap()
+            }
+        }
+    }
+
+    /**
+     * Compara la hora con el ultimo latido. Si la app estuvo sin funcionar mas
+     * de [SLEEP_GAP_MS], revisa los mensajes que llegaron en ese tiempo (los que
+     * siguen en la barra de notificaciones). Siempre anota el latido nuevo.
+     */
+    @Synchronized
+    private fun checkForSleepGap() {
+        val now = System.currentTimeMillis()
+        val last = heartbeatPrefs.getLong(KEY_LAST_ALIVE, 0L)
+        heartbeatPrefs.edit().putLong(KEY_LAST_ALIVE, now).apply()
+        if (last > 0L && now - last > SLEEP_GAP_MS) {
+            // Un minuto de margen: lo que llego justo antes de dormirse tambien.
+            requestPendingScan(PendingScan.CatchUp(since = last - HEARTBEAT_INTERVAL_MS))
+        }
     }
 
     private fun observeLicense() {
@@ -159,6 +201,18 @@ class AutoReplyNotificationListener : NotificationListenerService() {
             // Esperar a que terminen de guardarse los cambios (p. ej. el reinicio
             // de la frecuencia al reactivar una regla).
             delay(PENDING_SCAN_DELAY_MS)
+            // Si la app recien arranca, cargar ya los ajustes, reglas, licencia y
+            // frecuencias (si no, se decidiria con valores vacios).
+            try {
+                if (previousSettings == null) settings = app.container.settingsRepository.settings.first()
+                if (previousEnabledRuleIds == null) rules = app.container.ruleRepository.rules.first()
+                val record = app.container.licenseRepository.record.first()
+                licenseActive = LicenseManager.computeStatus(applicationContext, record) is LicenseStatus.Active
+                frequencyPreload?.join()
+            } catch (t: Throwable) {
+                Log.w(TAG, "No se pudieron cargar los ajustes para el repaso", t)
+                return@launch
+            }
             val pending = try {
                 activeNotifications?.toList().orEmpty()
             } catch (t: Throwable) {
@@ -202,6 +256,10 @@ class AutoReplyNotificationListener : NotificationListenerService() {
         if (s.restrictToApps && sbn.packageName !in s.allowedPackages) return false
 
         val notification = sbn.notification ?: return false
+
+        // Al ponerse al dia, solo cuenta lo que llego mientras la app dormia
+        // (lo anterior ya se habia visto).
+        if (scan is PendingScan.CatchUp && sbn.postTime < scan.since) return false
 
         // Saltar resumenes de grupo: en grupos, WhatsApp publica una notificacion
         // "resumen" ademas de la del mensaje. Si respondieramos a ambas saldria
@@ -249,22 +307,35 @@ class AutoReplyNotificationListener : NotificationListenerService() {
         // Una notificacion SIN boton "Responder" solo actualiza un grupo que ya
         // conocemos (asi el usuario ve por que no se respondio); no crea grupos
         // nuevos, porque puede no ser un mensaje (llamada perdida, etc.).
+        //
+        // El grupo se guarda con el identificador PERMANENTE del chat de WhatsApp
+        // ("...@g.us") cuando viene; el numero interno de la notificacion puede
+        // cambiar y entonces el grupo marcado en la regla dejaba de reconocerse.
         var group: KnownGroup? = null
         if (isGroup) {
             val communityParent = extras.getCharSequence(Notification.EXTRA_SUB_TEXT)?.toString()?.trim()
+            val groupKey = ConversationParser.chatId(listOf(sbn.tag, shortcutId))
+                ?.let { KnownGroupRepository.stableKey(sbn.packageName, it) }
+                ?: conversationKey
             group = runBlocking {
-                val known = app.container.knownGroupRepository.getByConversationKey(conversationKey)
-                if (replyAction == null && known == null) return@runBlocking null
-                app.container.knownGroupRepository.upsert(
+                val repo = app.container.knownGroupRepository
+                if (replyAction == null &&
+                    repo.getByConversationKey(groupKey) == null &&
+                    repo.getByConversationKey(conversationKey) == null
+                ) {
+                    return@runBlocking null
+                }
+                repo.register(
                     KnownGroup(
                         packageName = sbn.packageName,
                         groupName = chatName.ifBlank { rawTitle },
-                        conversationKey = conversationKey,
-                        lastSeenAt = now,
+                        conversationKey = groupKey,
+                        // Hora real del mensaje (no la hora en que se reviso).
+                        lastSeenAt = sbn.postTime.takeIf { it > 0L } ?: now,
                         communityParent = communityParent?.ifBlank { null }
-                    )
+                    ),
+                    legacyKey = conversationKey
                 )
-                app.container.knownGroupRepository.getByConversationKey(conversationKey)
             }
         }
         val groupId = group?.id
@@ -331,7 +402,7 @@ class AutoReplyNotificationListener : NotificationListenerService() {
         }
         // Al revisar mensajes que ya esperaban, solo cuenta lo que se acaba de prender.
         val candidates = when (scan) {
-            null, PendingScan.All -> allCandidates
+            null, PendingScan.All, is PendingScan.CatchUp -> allCandidates
             is PendingScan.Rules -> allCandidates.filter { d -> d.rule?.let { it.id in scan.ids } == true }
             PendingScan.Away -> allCandidates.filter { it.rule == null }
         }
@@ -531,5 +602,10 @@ class AutoReplyNotificationListener : NotificationListenerService() {
         private const val LICENSE_RECHECK_INTERVAL_MS = 15 * 60 * 1000L
         private const val PENDING_SCAN_DELAY_MS = 1_500L
         private const val PENDING_SCAN_GAP_MS = 400L
+        private const val HEARTBEAT_PREFS = "listener_heartbeat"
+        private const val KEY_LAST_ALIVE = "last_alive"
+        private const val HEARTBEAT_INTERVAL_MS = 60_000L
+        /** Si entre dos latidos pasan mas de 3 min, la app estuvo dormida. */
+        private const val SLEEP_GAP_MS = 3 * 60_000L
     }
 }

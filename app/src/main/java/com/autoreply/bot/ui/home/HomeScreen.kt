@@ -80,6 +80,8 @@ fun HomeScreen(
                 onOpenSettings = onOpenPermissionSettings
             )
 
+            BatteryCard()
+
             // Tarjeta principal: interruptor maestro.
             Card(
                 modifier = Modifier.fillMaxWidth(),

@@ -4,6 +4,7 @@ import com.autoreply.bot.domain.ConversationParser.Latest
 import com.autoreply.bot.domain.ConversationParser.StyleMessage
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -112,5 +113,18 @@ class ConversationParserTest {
             StyleMessage("dos", 2000, null)
         )
         assertEquals(Latest.Incoming("dos", 2000), ConversationParser.latestIncoming(msgs, null))
+    }
+
+    @Test
+    fun identificadorPermanenteDelChat() {
+        assertEquals(
+            "120363041234567890@g.us",
+            ConversationParser.chatId(listOf(null, "120363041234567890@G.us "))
+        )
+        // Toma el primero que sea un id de chat (el tag antes que el shortcutId).
+        assertEquals("123@g.us", ConversationParser.chatId(listOf("123@g.us", "999@g.us")))
+        // Sin id de chat: null (se usa la identificacion de la notificacion).
+        assertNull(ConversationParser.chatId(listOf(null, "conversation_1")))
+        assertNull(ConversationParser.chatId(emptyList()))
     }
 }

@@ -35,6 +35,27 @@ class KnownGroupRepository(private val dao: KnownGroupDao) {
         }
     }
 
+    /**
+     * Registra el grupo de una notificacion y lo devuelve (con su id).
+     *
+     * [KnownGroup.conversationKey] es la identificacion PERMANENTE del chat; si
+     * el grupo estaba guardado con la vieja ([legacyKey], el numero interno de
+     * la notificacion, que puede cambiar) se le cambia la clave CONSERVANDO su
+     * id, su categoria y su lugar en las reglas. Si no se encuentra por la clave
+     * vieja (porque cambio) se busca por nombre entre los que aun usan la vieja.
+     */
+    suspend fun register(group: KnownGroup, legacyKey: String): KnownGroup? {
+        val stableKey = group.conversationKey
+        if (stableKey != legacyKey && dao.getByConversationKey(stableKey) == null) {
+            val old = dao.getByConversationKey(legacyKey)
+                ?.takeIf { !it.conversationKey.contains(STABLE_MARK) }
+                ?: dao.findLegacyByName(group.packageName, group.groupName).firstOrNull()
+            if (old != null) dao.setConversationKey(old.id, stableKey)
+        }
+        upsert(group)
+        return getByConversationKey(stableKey)
+    }
+
     suspend fun setCategory(groupId: Long, category: GroupCategory) {
         dao.setCategory(groupId, category.name)
     }
@@ -46,6 +67,13 @@ class KnownGroupRepository(private val dao: KnownGroupDao) {
 
     suspend fun getByConversationKey(key: String): KnownGroup? {
         return dao.getByConversationKey(key)?.toDomain()
+    }
+
+    companion object {
+        /** Marca de las claves permanentes: "<app>|chat:<id del chat>". */
+        const val STABLE_MARK = "|chat:"
+
+        fun stableKey(packageName: String, chatId: String): String = packageName + STABLE_MARK + chatId
     }
 
     suspend fun pruneOld(maxAgeMillis: Long) {

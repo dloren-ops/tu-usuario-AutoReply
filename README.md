@@ -269,6 +269,21 @@ mensaje de ausencia o "Responder en grupos".
 - Nunca manda dos veces la misma regla al mismo mensaje, aunque la apagues y
   prendas de nuevo; sí contesta al siguiente mensaje nuevo.
 
+## 🔋 Que no se pierdan mensajes
+
+- **Batería:** en Inicio aparece "La batería puede pausar la app" si el teléfono
+  puede congelarla para ahorrar batería (mientras está congelada no ve los
+  mensajes). Toca **Permitir** y elige "sin restricciones". En algunos teléfonos
+  (Oppo, Realme, Xiaomi…) también hay que activar **Inicio automático** para
+  AutoReply en los ajustes de la app.
+- **Ponerse al día:** si la app estuvo congelada o cerrada, al volver revisa los
+  mensajes que llegaron en ese tiempo y siguen en la barra de notificaciones.
+- **Grupos siempre reconocidos:** cada grupo se identifica con el id permanente
+  del chat de WhatsApp, así el grupo marcado en una regla no se "pierde".
+- **Límite de Android:** si un grupo recibe muchísimos mensajes por segundo,
+  Android puede descartar algunas actualizaciones de la notificación; esos
+  mensajes no llegan a ninguna app.
+
 ## 🗂️ Organizar grupos (pestaña Grupos)
 
 Cada grupo detectado se puede marcar como **Clientes finales**, **Mayoristas** o

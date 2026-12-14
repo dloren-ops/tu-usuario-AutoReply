@@ -57,6 +57,17 @@ object ConversationParser {
     }
 
     /**
+     * Identificador PERMANENTE del chat de WhatsApp ("1203...@g.us" en grupos),
+     * tomado del tag o del shortcutId de la notificacion. No cambia nunca, a
+     * diferencia del numero interno de la notificacion. Null si no viene.
+     */
+    fun chatId(ids: List<String?>): String? =
+        ids.asSequence()
+            .filterNotNull()
+            .map { it.trim().lowercase() }
+            .firstOrNull { it.contains("@") && !it.contains(" ") }
+
+    /**
      * Nombre limpio del grupo: el titulo de conversacion si existe; si no, el
      * titulo de la notificacion sin el "Remitente" (WhatsApp a veces pone
      * "Grupo: Remitente"). Siempre sin el contador "(3 mensajes)".
