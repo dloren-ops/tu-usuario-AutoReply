@@ -1,6 +1,7 @@
 package com.autoreply.bot.data.repository
 
 import com.autoreply.bot.data.local.KnownGroupDao
+import com.autoreply.bot.data.local.KnownGroupEntity
 import com.autoreply.bot.data.local.toDomain
 import com.autoreply.bot.data.local.toEntity
 import com.autoreply.bot.domain.ConversationParser
