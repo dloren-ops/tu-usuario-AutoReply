@@ -63,6 +63,14 @@ object ReplyGuard {
     /** Huella del ultimo mensaje respondido, por conversacion. */
     private val lastRepliedSignature = ConcurrentHashMap<String, String>()
 
+    /**
+     * Huella del ultimo mensaje respondido por CADA respuesta (regla o ausencia)
+     * en cada conversacion. Sirve al prender una regla: puede contestar un
+     * mensaje que llego mientras estaba apagada (aunque otra respuesta ya lo
+     * haya contestado), pero nunca dos veces el mismo mensaje con la misma regla.
+     */
+    private val repliedSignatureByLimit = ConcurrentHashMap<String, String>()
+
     /** Momento de la ultima respuesta, por conversacion (ventana dura de respaldo). */
     private val lastReplyTime = ConcurrentHashMap<String, Long>()
 
@@ -173,14 +181,26 @@ object ReplyGuard {
         signature: String,
         options: List<Pair<T, FrequencyLimit>>,
         cooldownMillis: Long,
-        now: Long
+        now: Long,
+        justActivated: Boolean = false
     ): Reservation<T>? {
         if (options.isEmpty()) return null
 
         // 1) De-duplicado por HUELLA: si ya respondimos a este mismo mensaje
         // (misma huella) en esta conversacion, no repetir. Esto mata el
         // duplicado por re-publicacion al enviarse nuestra respuesta.
-        if (lastRepliedSignature[conversationKey] == signature) return Reservation.Duplicate
+        //
+        // [justActivated]: se acaba de prender esta respuesta y se revisan los
+        // mensajes que ya estaban esperando. Ahi el mensaje pudo haberlo
+        // contestado OTRA respuesta (p. ej. la ausencia); lo que no se permite es
+        // que la MISMA respuesta conteste dos veces el mismo mensaje.
+        val pending = if (justActivated) {
+            options.filter { (_, limit) -> repliedSignatureByLimit[limit.key] != signature }
+                .ifEmpty { return Reservation.Duplicate }
+        } else {
+            if (lastRepliedSignature[conversationKey] == signature) return Reservation.Duplicate
+            options
+        }
 
         // 2) Ventana dura por conversacion: ademas, nunca respondemos dos veces
         // a la misma conversacion en menos de HARD_DEDUP_WINDOW_MS (respaldo).
@@ -195,16 +215,17 @@ object ReplyGuard {
 
         // 4) Frecuencia (una vez / cada X horas) por conversacion: la primera
         // opcion que no este en espera.
-        val chosen = options.firstOrNull { (_, limit) -> frequencyAllows(limit, now) }
+        val chosen = pending.firstOrNull { (_, limit) -> frequencyAllows(limit, now) }
         if (chosen == null) {
             // Cuando vuelve a poder responder: la opcion que se libere antes.
             // Si alguna es "una vez" y ninguna "cada X horas", no hay fecha.
-            val next = options.mapNotNull { (_, limit) -> nextAllowedAt(limit) }.minOrNull()
+            val next = pending.mapNotNull { (_, limit) -> nextAllowedAt(limit) }.minOrNull()
             return Reservation.Frequency(next)
         }
 
         // Reservar el turno YA (antes de enviar).
         lastRepliedSignature[conversationKey] = signature
+        repliedSignatureByLimit[chosen.second.key] = signature
         lastReplyTime[conversationKey] = now
         lastReplyByContact[contactKey] = now
         freqState[chosen.second.key] = now
@@ -245,6 +266,7 @@ object ReplyGuard {
     @Synchronized
     internal fun clearAllForTests() {
         lastRepliedSignature.clear()
+        repliedSignatureByLimit.clear()
         lastReplyTime.clear()
         lastReplyByContact.clear()
         freqState.clear()
@@ -256,6 +278,11 @@ object ReplyGuard {
         }
         if (lastReplyByContact.size > 300) {
             lastReplyByContact.entries.removeAll { now - it.value > 3_600_000L }
+        }
+        if (repliedSignatureByLimit.size > 2000) {
+            // Memoria acotada: solo hace falta para los mensajes que siguen en la
+            // barra de notificaciones, que son pocos.
+            repliedSignatureByLimit.clear()
         }
         if (lastRepliedSignature.size > 500) {
             val cutoff = lastReplyTime.values.sortedDescending().getOrNull(250) ?: return

@@ -144,4 +144,34 @@ class ReplyGuardTest {
             ReplyGuard.tryReserveFirstDetailed(conv, conv, "b|2", options, 0, 1_000_000 + 100 * hour)
         )
     }
+
+    @Test
+    fun alPrenderUnaReglaContestaUnaVezElMensajeQueYaEsperaba() {
+        val s = AutoReplySettings(awayFrequency = ReplyFrequency.ONCE)
+        val away = ReplyEngine.Decision("Ausente", null)
+        val rule = Rule(id = 20, keyword = "", response = "Lista de precios", matchType = MatchType.ANY,
+            frequency = ReplyFrequency.ONCE)
+        val awayOpt = listOf(away to ReplyGuard.limitFor(away, s, conv))
+        val ruleOpt = listOf(ReplyEngine.Decision("Lista de precios", rule))
+            .map { it to ReplyGuard.limitFor(it, s, conv) }
+        val t0 = 1_000_000L
+
+        // Llega "hola" con la regla apagada: contesta la ausencia.
+        assertTrue(ReplyGuard.tryReserveFirstDetailed(conv, conv, "hola|1", awayOpt, 0, t0) is ReplyGuard.Reservation.Reserved)
+        // Re-publicacion normal del mismo mensaje con la regla ya prendida: no repite.
+        assertEquals(ReplyGuard.Reservation.Duplicate,
+            ReplyGuard.tryReserveFirstDetailed(conv, conv, "hola|1", ruleOpt, 0, t0 + 60_000))
+
+        // Se PRENDE la regla: el mismo mensaje que esperaba recibe la regla, una vez.
+        assertTrue(ReplyGuard.tryReserveFirstDetailed(conv, conv, "hola|1", ruleOpt, 0, t0 + 60_000, justActivated = true)
+            is ReplyGuard.Reservation.Reserved)
+
+        // Apagar y prender otra vez no la manda de nuevo al MISMO mensaje...
+        ReplyGuard.resetRule(20)
+        assertEquals(ReplyGuard.Reservation.Duplicate,
+            ReplyGuard.tryReserveFirstDetailed(conv, conv, "hola|1", ruleOpt, 0, t0 + 120_000, justActivated = true))
+        // ...pero si a un mensaje nuevo.
+        assertTrue(ReplyGuard.tryReserveFirstDetailed(conv, conv, "otro|2", ruleOpt, 0, t0 + 180_000)
+            is ReplyGuard.Reservation.Reserved)
+    }
 }

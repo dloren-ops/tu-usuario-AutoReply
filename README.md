@@ -256,6 +256,19 @@ respuesta por cada mensaje. Las reglas y el **mensaje de ausencia** responden:
 
 Las reglas viejas que tenían "Siempre" pasan solas a "Cada ciertas horas".
 
+## ⏱️ Mensajes que llegaron antes de prender la regla
+
+Al **prender una regla** (o crearla ya prendida), la app revisa los mensajes que
+siguen en la barra de notificaciones y les contesta **una vez** con esa regla,
+aunque hayan llegado mientras estaba apagada. Lo mismo al prender la app, el
+mensaje de ausencia o "Responder en grupos".
+
+- Solo funciona con los mensajes cuya **notificación sigue visible**: si ya
+  abriste el chat o borraste la notificación, WhatsApp no deja responder desde
+  fuera.
+- Nunca manda dos veces la misma regla al mismo mensaje, aunque la apagues y
+  prendas de nuevo; sí contesta al siguiente mensaje nuevo.
+
 ## 🗂️ Organizar grupos (pestaña Grupos)
 
 Cada grupo detectado se puede marcar como **Clientes finales**, **Mayoristas** o

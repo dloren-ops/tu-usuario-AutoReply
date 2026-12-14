@@ -64,17 +64,60 @@ class AutoReplyNotificationListener : NotificationListenerService() {
     // Evita duplicar los observadores si Android reconecta el servicio varias veces.
     private var observersStarted = false
 
+    // Lo que habia antes del ultimo cambio, para saber que se acaba de PRENDER.
+    // Null = aun no se leyo (al conectar el servicio no se revisa nada).
+    @Volatile
+    private var previousSettings: AutoReplySettings? = null
+
+    @Volatile
+    private var previousEnabledRuleIds: Set<Long>? = null
+
+    /** Que respuestas se acaban de prender (ver [requestPendingScan]). */
+    private sealed interface PendingScan {
+        /** Se prendio la app o "Responder en grupos": todas las respuestas. */
+        data object All : PendingScan
+
+        /** Se prendieron estas reglas: solo ellas. */
+        data class Rules(val ids: Set<Long>) : PendingScan
+
+        /** Se prendio el mensaje de ausencia: solo el. */
+        data object Away : PendingScan
+    }
+
     override fun onListenerConnected() {
         super.onListenerConnected()
         if (observersStarted) return
         observersStarted = true
         // Observar ajustes y reglas mientras el servicio este vivo.
+        // Ademas de guardar los ajustes y reglas, se detecta cuando el usuario
+        // PRENDE algo (una regla, la app, el mensaje de ausencia o las respuestas
+        // en grupos): en ese momento se contestan, una vez, los mensajes que ya
+        // habian llegado y siguen en la barra de notificaciones.
         app.container.settingsRepository.settings
-            .onEach { settings = it }
+            .onEach { new ->
+                val old = previousSettings
+                settings = new
+                previousSettings = new
+                if (old == null) return@onEach
+                when {
+                    !old.masterEnabled && new.masterEnabled -> requestPendingScan(PendingScan.All)
+                    !old.replyToGroups && new.replyToGroups -> requestPendingScan(PendingScan.All)
+                    !old.awayMessageEnabled && new.awayMessageEnabled -> requestPendingScan(PendingScan.Away)
+                }
+            }
             .launchIn(scope)
 
         app.container.ruleRepository.rules
-            .onEach { rules = it }
+            .onEach { list ->
+                rules = list
+                val enabledNow = list.filter { it.enabled }.map { it.id }.toSet()
+                val before = previousEnabledRuleIds
+                previousEnabledRuleIds = enabledNow
+                if (before == null) return@onEach
+                // Reglas recien prendidas (o recien creadas ya prendidas).
+                val turnedOn = enabledNow - before
+                if (turnedOn.isNotEmpty()) requestPendingScan(PendingScan.Rules(turnedOn))
+            }
             .launchIn(scope)
 
         // Precargar el estado de frecuencia persistido en el guard estatico.
@@ -105,6 +148,36 @@ class AutoReplyNotificationListener : NotificationListenerService() {
         }
     }
 
+    /**
+     * Revisa los mensajes que YA estaban en la barra de notificaciones y los
+     * contesta (una vez) con lo que se acaba de prender. Solo se puede con los
+     * que siguen ahi: si el chat ya se abrio o se borro la notificacion, WhatsApp
+     * no deja responder desde fuera.
+     */
+    private fun requestPendingScan(scan: PendingScan) {
+        scope.launch(Dispatchers.Main) {
+            // Esperar a que terminen de guardarse los cambios (p. ej. el reinicio
+            // de la frecuencia al reactivar una regla).
+            delay(PENDING_SCAN_DELAY_MS)
+            val pending = try {
+                activeNotifications?.toList().orEmpty()
+            } catch (t: Throwable) {
+                Log.w(TAG, "No se pudieron leer las notificaciones actuales", t)
+                emptyList()
+            }
+            for (sbn in pending) {
+                val replied = try {
+                    handleNotification(sbn, scan)
+                } catch (t: Throwable) {
+                    Log.w(TAG, "Error revisando notificacion pendiente", t)
+                    false
+                }
+                // Un respiro entre envios para no saturar WhatsApp.
+                if (replied) delay(PENDING_SCAN_GAP_MS)
+            }
+        }
+    }
+
     override fun onNotificationPosted(sbn: StatusBarNotification) {
         try {
             handleNotification(sbn)
@@ -113,24 +186,29 @@ class AutoReplyNotificationListener : NotificationListenerService() {
         }
     }
 
-    private fun handleNotification(sbn: StatusBarNotification) {
+    /**
+     * Procesa una notificacion. [scan] no es null cuando se revisan los mensajes
+     * que ya esperaban porque el usuario acaba de prender algo.
+     * Devuelve true si se envio una respuesta.
+     */
+    private fun handleNotification(sbn: StatusBarNotification, scan: PendingScan? = null): Boolean {
         // Ignorar nuestras propias notificaciones para evitar bucles.
-        if (sbn.packageName == packageName) return
+        if (sbn.packageName == packageName) return false
 
         val s = settings
-        if (sbn.packageName in s.excludedPackages) return
+        if (sbn.packageName in s.excludedPackages) return false
         // Filtro por apps: si esta activo el modo restringido, solo respondemos
         // a las apps que el usuario eligio explicitamente.
-        if (s.restrictToApps && sbn.packageName !in s.allowedPackages) return
+        if (s.restrictToApps && sbn.packageName !in s.allowedPackages) return false
 
-        val notification = sbn.notification ?: return
+        val notification = sbn.notification ?: return false
 
         // Saltar resumenes de grupo: en grupos, WhatsApp publica una notificacion
         // "resumen" ademas de la del mensaje. Si respondieramos a ambas saldria
         // duplicado. Solo procesamos la notificacion concreta del mensaje.
-        if (notification.flags and Notification.FLAG_GROUP_SUMMARY != 0) return
+        if (notification.flags and Notification.FLAG_GROUP_SUMMARY != 0) return false
 
-        val extras = notification.extras ?: return
+        val extras = notification.extras ?: return false
         val rawTitle = extras.getCharSequence(Notification.EXTRA_TITLE)?.toString()?.trim().orEmpty()
 
         // Detectar conversacion de grupo (marca de Android + id del chat de
@@ -203,37 +281,37 @@ class AutoReplyNotificationListener : NotificationListenerService() {
                 "No se respondio: esta notificacion no trae la opcion \"Responder\" " +
                     "(por ejemplo, en el grupo solo pueden escribir los administradores)."
             )
-            return
+            return false
         }
         if (!licenseActive) {
             groupStatus("No se respondio: la licencia no esta activa.")
-            return
+            return false
         }
         if (!s.masterEnabled) {
             groupStatus("No se respondio: las respuestas automaticas estaban apagadas.")
-            return
+            return false
         }
         if (!ReplyEngine.isWithinSchedule(s, now)) {
             groupStatus("No se respondio: fuera del horario de actividad.")
-            return
+            return false
         }
         // Filtro global de grupos (ajuste general). Las reglas tienen ademas su
         // propio alcance (todos/solo grupos/solo individuales).
         if (isGroup && !s.replyToGroups) {
             groupStatus("No se respondio: \"Responder en grupos\" esta apagado.")
-            return
+            return false
         }
 
         // Ultimo mensaje ENTRANTE (no el nuestro) y su hora real.
         val messageAndStamp = when (val latest = ConversationParser.latestIncoming(readStyleMessages(extras), selfName(extras))) {
             // Lo ultimo del chat es nuestra propia respuesta: nada nuevo.
-            ConversationParser.Latest.OwnMessageLast -> return
+            ConversationParser.Latest.OwnMessageLast -> return false
             is ConversationParser.Latest.Incoming -> latest.text to latest.time
             ConversationParser.Latest.NoStyle -> extractMessage(extras) to fallbackTimestamp(sbn)
         }
         val message = messageAndStamp.first
         val messageStamp = messageAndStamp.second
-        if (message.isBlank()) return
+        if (message.isBlank()) return false
 
         // HUELLA del mensaje entrante = texto + hora real del mensaje. Es estable:
         // si WhatsApp re-publica la notificacion (p. ej. al enviarse nuestra
@@ -246,11 +324,19 @@ class AutoReplyNotificationListener : NotificationListenerService() {
         // (frecuencia), se intenta la siguiente regla que coincide.
         // Los grupos "No enviar" no reciben nada (ReplyEngine devuelve lista vacia).
         val currentRules = rules
-        val candidates = ReplyEngine.candidates(message, currentRules, s, isGroup, groupId, groupCategory)
-        if (candidates.isEmpty()) {
+        val allCandidates = ReplyEngine.candidates(message, currentRules, s, isGroup, groupId, groupCategory)
+        if (allCandidates.isEmpty()) {
             groupStatus(ReplyEngine.explainNoCandidates(message, currentRules, isGroup, groupId, groupCategory))
-            return
+            return false
         }
+        // Al revisar mensajes que ya esperaban, solo cuenta lo que se acaba de prender.
+        val candidates = when (scan) {
+            null, PendingScan.All -> allCandidates
+            is PendingScan.Rules -> allCandidates.filter { d -> d.rule?.let { it.id in scan.ids } == true }
+            PendingScan.Away -> allCandidates.filter { it.rule == null }
+        }
+        // Lo recien prendido no aplica a este chat: no se toca nada.
+        if (candidates.isEmpty()) return false
 
         // Reservar el turno de forma atomica y compartida entre instancias.
         // Si no se autoriza (duplicado, cooldown o frecuencia), salimos.
@@ -260,22 +346,23 @@ class AutoReplyNotificationListener : NotificationListenerService() {
             signature = signature,
             options = candidates.map { it to ReplyGuard.limitFor(it, s, conversationKey) },
             cooldownMillis = s.cooldownSeconds * 1000L,
-            now = now
-        ) ?: return
+            now = now,
+            justActivated = scan is PendingScan.Rules || scan == PendingScan.Away
+        ) ?: return false
         val (decision, limit) = when (reservation) {
             is ReplyGuard.Reservation.Reserved -> reservation.choice to reservation.limit
             // Mismo mensaje que ya se respondio (re-publicacion): no cambia el estado.
-            ReplyGuard.Reservation.Duplicate -> return
+            ReplyGuard.Reservation.Duplicate -> return false
             is ReplyGuard.Reservation.Cooldown -> {
                 groupStatus(
                     "No se respondio: ya se habia respondido en este grupo hace menos de " +
                         "${s.cooldownSeconds} s (tiempo minimo entre respuestas, en Ajustes)."
                 )
-                return
+                return false
             }
             is ReplyGuard.Reservation.Frequency -> {
                 groupStatus(frequencyStatus(candidates.first(), reservation.nextAllowedAt))
-                return
+                return false
             }
         }
 
@@ -283,7 +370,7 @@ class AutoReplyNotificationListener : NotificationListenerService() {
         if (!sent) {
             ReplyGuard.rollback(conversationKey, contactKey, limit)
             groupStatus("No se respondio: WhatsApp no acepto la respuesta (se intentara con el proximo mensaje).")
-            return
+            return false
         }
         groupStatus(
             "Respondido" + (decision.rule?.let { " con la regla \"${ReplyEngine.ruleName(it)}\"" }
@@ -307,6 +394,7 @@ class AutoReplyNotificationListener : NotificationListenerService() {
                 )
             )
         }
+        return true
     }
 
     /** Motivo legible cuando la regla ya respondio en este grupo y esta en espera. */
@@ -441,5 +529,7 @@ class AutoReplyNotificationListener : NotificationListenerService() {
     companion object {
         private const val TAG = "AutoReplyListener"
         private const val LICENSE_RECHECK_INTERVAL_MS = 15 * 60 * 1000L
+        private const val PENDING_SCAN_DELAY_MS = 1_500L
+        private const val PENDING_SCAN_GAP_MS = 400L
     }
 }

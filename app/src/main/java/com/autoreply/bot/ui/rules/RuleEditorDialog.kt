@@ -282,6 +282,13 @@ fun RuleEditorDialog(
                         style = MaterialTheme.typography.bodySmall
                     )
                 }
+                Text(
+                    "Al prender la regla, tambien contesta una vez los mensajes que " +
+                        "llegaron mientras estaba apagada, si siguen en tus notificaciones " +
+                        "(si ya abriste el chat o borraste la notificacion, WhatsApp no deja).",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
             }
         },
         confirmButton = {
