@@ -17,10 +17,15 @@ data class Rule(
     /** A que conversaciones aplica: todas, solo grupos o solo individuales. */
     val scope: ReplyScope = ReplyScope.ALL,
     /** Con que frecuencia responde a una misma conversacion. */
-    val frequency: ReplyFrequency = ReplyFrequency.ALWAYS,
+    val frequency: ReplyFrequency = ReplyFrequency.DEFAULT,
     /** Horas de espera cuando [frequency] es EVERY_HOURS. */
     val everyHours: Int = 24,
     val createdAt: Long = System.currentTimeMillis(),
     /** IDs de grupos permitidos. Si esta vacio, aplica a todos (comportamiento por defecto). */
-    val allowedGroupIds: Set<Long> = emptySet()
+    val allowedGroupIds: Set<Long> = emptySet(),
+    /**
+     * Categorias de grupo en las que aplica (Clientes finales / Mayoristas).
+     * Vacio = sin filtro por categoria. Ver ReplyEngine.groupAllowed.
+     */
+    val allowedCategories: Set<GroupCategory> = emptySet()
 )

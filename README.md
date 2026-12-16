@@ -17,7 +17,8 @@ No requiere root. Funciona leyendo las notificaciones y usando la acción de
 - **Mensaje de ausencia**: respuesta por defecto cuando ninguna regla coincide.
 - **Horario de actividad**: responde solo en un rango de horas y días elegidos
   (soporta rangos que cruzan la medianoche, p. ej. 22:00 → 06:00).
-- **Chats de grupo**: opción para responder o ignorar grupos.
+- **Chats de grupo**: opción para responder o ignorar grupos, y elegir en qué grupos responde cada regla.
+- **Frecuencia**: cada respuesta se manda una vez por chat (hasta reactivarla) o cada X horas; nunca a cada mensaje.
 - **Anti-spam**: tiempo mínimo configurable entre respuestas al mismo contacto.
 - **Registro** de todas las respuestas enviadas.
 - Responde a **todas** las apps de mensajería que admitan respuesta directa.
@@ -209,22 +210,97 @@ O desde Android Studio: *Build Variants* (panel lateral) → elegí
 
 ---
 
-## 🔄 Actualizaciones automáticas (sin compilar tú)
+## 🔄 Todo desde GitHub (sin compilar en la PC)
 
-Este repo tiene **GitHub Actions** configurado. En cada cambio en `main`:
+Este repo tiene **GitHub Actions** configurado
+(`.github/workflows/build-release.yml`):
 
-1. Se compila el APK en la nube automáticamente.
-2. Se publica en **Releases** con la versión leída de `app/build.gradle.kts`.
+1. **Cada cambio que llega a `main`** (directo o uniendo un pull request) corre
+   las pruebas automáticas, compila el APK en la nube y lo publica en
+   **Releases** con la **versión siguiente puesta sola** (2.2 → 2.3 → 2.4…).
+   Ya **no hace falta** subir `versionCode`/`versionName` a mano. Las notas de
+   la versión son el título del cambio.
+2. **Cada pull request** compila una **versión de PRUEBA** y la deja en Releases
+   como *pre-release* (los clientes **no** la ven). Sirve para instalarla en tu
+   teléfono y probar antes de unir.
 
-La app incluye un **buscador de actualizaciones** (pantalla *Inicio*):
-- Comprueba GitHub Releases al abrirse.
-- Si hay versión nueva, ofrece **descargar e instalar** con un toque.
+En la app, pantalla **Inicio → Actualizaciones → "Buscar actualizaciones"**:
+consulta GitHub, y si hay versión nueva ofrece **descargar e instalar** con un
+toque. (También revisa sola al abrir la app.)
 
-Para publicar una versión nueva basta con **subir el número de versión**
-(`versionCode` y `versionName`) en `app/build.gradle.kts` y hacer push a `main`.
+**Versiones de prueba por el mismo botón (solo el dueño):** en el teléfono con el
+código de dueño (10 años) aparece el interruptor **"Recibir versiones de prueba"**.
+Encendido, "Buscar actualizaciones" también ofrece las versiones de prueba, sin
+descargarlas a mano desde GitHub. Los clientes (alquileres de hasta 12 meses) no ven
+ese interruptor y solo reciben lo publicado.
 
 > La primera vez, en el teléfono debes permitir a AutoReply
 > "instalar apps desconocidas" (la app te llevará a ese ajuste).
+
+### Generar códigos de activación desde GitHub
+
+La llave privada y el generador de códigos están en el repositorio **privado**
+`dloren-ops/autoreply-licencias` (este repo es público, la llave no puede ir aquí).
+Ahí: **Actions → "Generar codigo de activacion" → Run workflow** → pegás el ID del
+teléfono y elegís el plan (incluye **Dueño (10 años)** para tu propio teléfono).
+El código aparece en el resumen de la ejecución.
+
+## 💬 Frecuencia de respuestas (grupos)
+
+Ya **no existe "Siempre"** (responder a cada mensaje): en los grupos mandaba una
+respuesta por cada mensaje. Las reglas y el **mensaje de ausencia** responden:
+
+- **Una vez (hasta reactivar)**: una sola vez por chat/grupo. Para que vuelva a
+  enviar, apagá y prendé la regla (o el mensaje de ausencia).
+- **Cada ciertas horas**: como mucho una vez cada X horas por chat/grupo.
+
+Las reglas viejas que tenían "Siempre" pasan solas a "Cada ciertas horas".
+
+## ⏱️ Mensajes que llegaron antes de prender la regla
+
+Al **prender una regla** (o crearla ya prendida), la app revisa los mensajes que
+siguen en la barra de notificaciones y les contesta **una vez** con esa regla,
+aunque hayan llegado mientras estaba apagada. Lo mismo al prender la app, el
+mensaje de ausencia o "Responder en grupos".
+
+- Solo funciona con los mensajes cuya **notificación sigue visible**: si ya
+  abriste el chat o borraste la notificación, WhatsApp no deja responder desde
+  fuera.
+- Nunca manda dos veces la misma regla al mismo mensaje, aunque la apagues y
+  prendas de nuevo; sí contesta al siguiente mensaje nuevo.
+
+## 🔋 Que no se pierdan mensajes
+
+- **Batería:** en Inicio aparece "La batería puede pausar la app" si el teléfono
+  puede congelarla para ahorrar batería (mientras está congelada no ve los
+  mensajes). Toca **Permitir** y elige "sin restricciones". En algunos teléfonos
+  (Oppo, Realme, Xiaomi…) también hay que activar **Inicio automático** para
+  AutoReply en los ajustes de la app.
+- **Ponerse al día:** si la app estuvo congelada o cerrada, al volver revisa los
+  mensajes que llegaron en ese tiempo y siguen en la barra de notificaciones.
+- **Grupos siempre reconocidos:** cada grupo se identifica con el id permanente
+  del chat de WhatsApp, así el grupo marcado en una regla no se "pierde".
+- **Límite de Android:** si un grupo recibe muchísimos mensajes por segundo,
+  Android puede descartar algunas actualizaciones de la notificación; esos
+  mensajes no llegan a ninguna app.
+
+## 🗂️ Organizar grupos (pestaña Grupos)
+
+Cada grupo detectado se puede marcar como **Clientes finales**, **Mayoristas** o
+**No enviar**. En cada regla elegís a qué categorías responde (sin elegir nada =
+todos los grupos, como antes). A los grupos **No enviar** nunca se les manda nada:
+ni reglas ni mensaje de ausencia.
+
+**Grupos que no aparecen:** un grupo se detecta cuando llega un mensaje suyo con
+notificación visible. Los grupos **silenciados** en WhatsApp no muestran
+notificación, así que la app no los puede ver ni responder.
+
+**¿Por qué no respondió en un grupo?** Debajo de cada grupo aparece qué pasó con
+su último mensaje: "Respondido con la regla …" o el motivo por el que no se
+respondió (la regla ya respondió y está en espera por su frecuencia, el grupo no
+está marcado en la regla, el mensaje no tiene la palabra clave, el grupo no
+permite responder desde la notificación, etc.). Si un grupo no cambia su "Último
+mensaje" cuando llega un mensaje, la app no recibió esa notificación.
 
 ## 🗺️ Ideas para el futuro
 

@@ -22,4 +22,9 @@ class ReplyStateRepository(private val dao: ReplyStateDao) {
     suspend fun resetForRule(ruleId: Long) {
         dao.clearForRulePrefix("rule:$ruleId|")
     }
+
+    /** Reinicia el mensaje de ausencia para que vuelva a enviarse a todos los chats. */
+    suspend fun resetAway() {
+        dao.clearForRulePrefix("away|")
+    }
 }

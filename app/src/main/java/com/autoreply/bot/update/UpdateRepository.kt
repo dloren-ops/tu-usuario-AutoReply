@@ -5,6 +5,7 @@ import android.util.Log
 import com.autoreply.bot.BuildConfig
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 import java.net.HttpURLConnection
@@ -16,17 +17,52 @@ import java.net.URL
  */
 class UpdateRepository(private val context: Context) {
 
-    private val latestReleaseUrl =
-        "https://api.github.com/repos/${BuildConfig.GITHUB_OWNER}/${BuildConfig.GITHUB_REPO}/releases/latest"
+    private val releasesBase =
+        "https://api.github.com/repos/${BuildConfig.GITHUB_OWNER}/${BuildConfig.GITHUB_REPO}/releases"
+
+    private val prefs = context.getSharedPreferences("updates", Context.MODE_PRIVATE)
 
     /**
-     * Obtiene la ultima release publicada. Devuelve null si no hay releases
+     * Solo para el telefono del dueno: si esta activo, "Buscar actualizaciones"
+     * tambien ofrece las versiones de prueba (las que GitHub arma en cada cambio
+     * pendiente), para probarlas sin descargarlas a mano desde GitHub.
+     */
+    var includeTestVersions: Boolean
+        get() = prefs.getBoolean(KEY_INCLUDE_TESTS, false)
+        set(value) = prefs.edit().putBoolean(KEY_INCLUDE_TESTS, value).apply()
+
+    /**
+     * Obtiene la version mas nueva disponible. Devuelve null si no hay
      * o si ocurre un error de red.
      */
-    suspend fun fetchLatest(): UpdateInfo? = withContext(Dispatchers.IO) {
+    suspend fun fetchLatest(includeTests: Boolean = includeTestVersions): UpdateInfo? =
+        if (includeTests) fetchNewestIncludingTests() else fetchPublished()
+
+    /** Ultima version publicada para todos (las de prueba no cuentan). */
+    private suspend fun fetchPublished(): UpdateInfo? =
+        getJson("$releasesBase/latest")?.let { body ->
+            runCatching { parseRelease(JSONObject(body), allowTest = false) }.getOrNull()
+        }
+
+    /** La version mas nueva entre las publicadas y las de prueba. */
+    private suspend fun fetchNewestIncludingTests(): UpdateInfo? {
+        val body = getJson("$releasesBase?per_page=30") ?: return null
+        return try {
+            val array = JSONArray(body)
+            val all = (0 until array.length()).mapNotNull {
+                parseRelease(array.getJSONObject(it), allowTest = true)
+            }
+            VersionUtils.newest(all) { it.versionName }
+        } catch (e: Exception) {
+            Log.w(TAG, "Respuesta inesperada de GitHub", e)
+            null
+        }
+    }
+
+    private suspend fun getJson(url: String): String? = withContext(Dispatchers.IO) {
         var connection: HttpURLConnection? = null
         try {
-            connection = (URL(latestReleaseUrl).openConnection() as HttpURLConnection).apply {
+            connection = (URL(url).openConnection() as HttpURLConnection).apply {
                 requestMethod = "GET"
                 setRequestProperty("Accept", "application/vnd.github+json")
                 setRequestProperty("User-Agent", "AutoReply-App")
@@ -37,8 +73,7 @@ class UpdateRepository(private val context: Context) {
                 Log.w(TAG, "GitHub respondio ${connection.responseCode}")
                 return@withContext null
             }
-            val body = connection.inputStream.bufferedReader().use { it.readText() }
-            parseRelease(body)
+            connection.inputStream.bufferedReader().use { it.readText() }
         } catch (e: Exception) {
             Log.w(TAG, "Error consultando actualizaciones", e)
             null
@@ -47,9 +82,10 @@ class UpdateRepository(private val context: Context) {
         }
     }
 
-    private fun parseRelease(json: String): UpdateInfo? {
-        val obj = JSONObject(json)
-        if (obj.optBoolean("draft", false) || obj.optBoolean("prerelease", false)) return null
+    private fun parseRelease(obj: JSONObject, allowTest: Boolean): UpdateInfo? {
+        if (obj.optBoolean("draft", false)) return null
+        val isTest = obj.optBoolean("prerelease", false)
+        if (isTest && !allowTest) return null
 
         val tag = obj.optString("tag_name").ifBlank { return null }
         val notes = obj.optString("body")
@@ -70,10 +106,11 @@ class UpdateRepository(private val context: Context) {
 
         return UpdateInfo(
             versionTag = tag,
-            versionName = VersionUtils.normalize(tag),
+            versionName = VersionUtils.fromTag(tag),
             apkUrl = url,
             releaseNotes = notes,
-            htmlUrl = htmlUrl
+            htmlUrl = htmlUrl,
+            isTestVersion = isTest
         )
     }
 
@@ -133,5 +170,6 @@ class UpdateRepository(private val context: Context) {
 
     companion object {
         private const val TAG = "UpdateRepository"
+        private const val KEY_INCLUDE_TESTS = "include_test_versions"
     }
 }

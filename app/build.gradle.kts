@@ -13,8 +13,13 @@ android {
         applicationId = "com.autoreply.bot"
         minSdk = 26
         targetSdk = 35
-        versionCode = 13
-        versionName = "2.2"
+        // La version la pone SOLA GitHub al publicar (ver
+        // .github/workflows/build-release.yml): sube 2.2 -> 2.3 -> 2.4... en cada
+        // cambio. No hace falta tocar estos numeros. Si quieres saltar a una
+        // version "grande" (p. ej. 3.0), cambia aqui versionName y GitHub seguira
+        // desde ahi.
+        versionCode = (project.findProperty("appVersionCode") as String?)?.toIntOrNull() ?: 13
+        versionName = (project.findProperty("appVersionName") as String?)?.takeIf { it.isNotBlank() } ?: "2.2"
 
         // Repositorio de GitHub usado por el buscador de actualizaciones.
         buildConfigField("String", "GITHUB_OWNER", "\"dloren-ops\"")
@@ -111,4 +116,6 @@ dependencies {
     implementation(libs.androidx.datastore.preferences)
 
     debugImplementation(libs.androidx.ui.tooling)
+
+    testImplementation(libs.junit)
 }

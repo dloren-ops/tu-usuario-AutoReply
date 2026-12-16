@@ -13,5 +13,7 @@ data class UpdateInfo(
     /** Notas de la version (cuerpo del release). */
     val releaseNotes: String,
     /** URL de la pagina del release en GitHub. */
-    val htmlUrl: String
+    val htmlUrl: String,
+    /** true si es una version de prueba (aun no publicada para todos). */
+    val isTestVersion: Boolean = false
 )

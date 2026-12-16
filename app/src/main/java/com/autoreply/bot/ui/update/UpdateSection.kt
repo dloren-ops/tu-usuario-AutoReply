@@ -3,6 +3,7 @@ package com.autoreply.bot.ui.update
 import android.widget.Toast
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
@@ -14,11 +15,13 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
@@ -32,13 +35,17 @@ import com.autoreply.bot.update.ApkInstaller
 @Composable
 fun UpdateSection(
     viewModel: UpdateViewModel,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    isOwnerDevice: Boolean = false
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
+    val includeTests by viewModel.includeTests.collectAsStateWithLifecycle()
     val context = LocalContext.current
+    viewModel.isOwnerDevice = isOwnerDevice
 
-    // Comprobacion silenciosa automatica al mostrar la pantalla.
-    LaunchedEffect(Unit) {
+    // Comprobacion silenciosa automatica al mostrar la pantalla
+    // (y otra vez cuando se confirma que es el telefono del dueno).
+    LaunchedEffect(isOwnerDevice) {
         viewModel.checkForUpdates(silent = true)
     }
 
@@ -70,7 +77,8 @@ fun UpdateSection(
 
                 is UpdateUiState.Available ->
                     Text(
-                        "Disponible la version ${s.info.versionName}.",
+                        if (s.info.isTestVersion) "Disponible la version de prueba ${s.info.versionName}."
+                        else "Disponible la version ${s.info.versionName}.",
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.primary
                     )
@@ -98,6 +106,24 @@ fun UpdateSection(
                 else -> { /* Idle / ReadyToInstall: gestionado abajo */ }
             }
 
+            if (isOwnerDevice) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(Modifier.weight(1f)) {
+                        Text("Recibir versiones de prueba", style = MaterialTheme.typography.bodyMedium)
+                        Text(
+                            "Solo en tu telefono (dueno). Tus clientes solo reciben " +
+                                "las versiones que ya publicaste.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Switch(checked = includeTests, onCheckedChange = viewModel::setIncludeTests)
+                }
+            }
+
             OutlinedButton(
                 onClick = { viewModel.checkForUpdates(silent = false) },
                 modifier = Modifier.fillMaxWidth()
@@ -111,7 +137,12 @@ fun UpdateSection(
     (state as? UpdateUiState.Available)?.let { available ->
         AlertDialog(
             onDismissRequest = { viewModel.dismiss() },
-            title = { Text("Nueva version ${available.info.versionName}") },
+            title = {
+                Text(
+                    if (available.info.isTestVersion) "Version de prueba ${available.info.versionName}"
+                    else "Nueva version ${available.info.versionName}"
+                )
+            },
             text = {
                 Column(Modifier.verticalScroll(rememberScrollState())) {
                     Text(

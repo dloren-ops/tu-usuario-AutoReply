@@ -44,11 +44,12 @@ private fun ruleScopeFrequencyLabel(rule: Rule): String {
         ReplyScope.INDIVIDUAL_ONLY -> "Solo individuales"
     }
     val freq = when (rule.frequency) {
-        ReplyFrequency.ALWAYS -> "siempre"
-        ReplyFrequency.ONCE -> "una vez"
+        ReplyFrequency.ONCE -> "una vez (hasta reactivar)"
         ReplyFrequency.EVERY_HOURS -> "cada ${rule.everyHours}h"
     }
-    return "$scope - $freq"
+    val cats = if (rule.allowedCategories.isEmpty()) "" else
+        " - " + rule.allowedCategories.sortedBy { it.ordinal }.joinToString(", ") { it.label.lowercase() }
+    return "$scope - $freq$cats"
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -59,6 +60,7 @@ fun RulesScreen(
 ) {
     val rules by viewModel.rules.collectAsStateWithLifecycle()
     val knownGroups by viewModel.knownGroups.collectAsStateWithLifecycle()
+    val replyToGroups by viewModel.replyToGroups.collectAsStateWithLifecycle()
     var editing by remember { mutableStateOf<Rule?>(null) }
     var showEditor by remember { mutableStateOf(false) }
 
@@ -114,6 +116,8 @@ fun RulesScreen(
         RuleEditorDialog(
             initial = editing,
             knownGroups = knownGroups,
+            groupsEnabled = replyToGroups,
+            onEnableGroups = viewModel::enableGroups,
             onDismiss = { showEditor = false },
             onSave = {
                 viewModel.save(it)

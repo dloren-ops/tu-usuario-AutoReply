@@ -26,6 +26,7 @@ para verificar pero no para firmar.
 import argparse
 import datetime
 import hashlib
+import os
 import pathlib
 import sys
 
@@ -71,16 +72,39 @@ def crockford_encode(data: bytes) -> str:
     return "".join(out)
 
 
+# Variable de entorno con la clave privada. La usa GitHub Actions
+# (.github/workflows/generar-codigo.yml), que la toma del secreto
+# LICENSE_PRIVATE_KEY_PEM. Acepta el contenido de owner_private_key.pem o el
+# HEX que se pega en LicensePrivateKey.kt.
+PRIVATE_KEY_ENV = "AUTOREPLY_PRIVATE_KEY_PEM"
+
+
+def _load_key_text(text: str, origin: str) -> ec.EllipticCurvePrivateKey:
+    text = text.strip()
+    try:
+        if "BEGIN" in text:
+            key = serialization.load_pem_private_key(text.encode("utf-8"), password=None)
+        else:
+            # HEX de la clave en formato PKCS#8 (lo que imprime generate_keypair.py
+            # para LicensePrivateKey.kt).
+            key = serialization.load_der_private_key(bytes.fromhex("".join(text.split())), password=None)
+    except ValueError:
+        sys.exit(f"{origin} no tiene una clave privada valida (PEM o HEX).")
+    if not isinstance(key, ec.EllipticCurvePrivateKey):
+        sys.exit(f"{origin} no es una clave EC valida.")
+    return key
+
+
 def load_private_key() -> ec.EllipticCurvePrivateKey:
+    from_env = os.environ.get(PRIVATE_KEY_ENV, "")
+    if from_env.strip():
+        return _load_key_text(from_env, f"La variable {PRIVATE_KEY_ENV}")
     if not PRIVATE_KEY_PATH.exists():
         sys.exit(
             f"No encontre {PRIVATE_KEY_PATH}.\n"
             "Corre primero: python3 tools/generate_keypair.py"
         )
-    key = serialization.load_pem_private_key(PRIVATE_KEY_PATH.read_bytes(), password=None)
-    if not isinstance(key, ec.EllipticCurvePrivateKey):
-        sys.exit(f"{PRIVATE_KEY_PATH} no es una clave EC valida.")
-    return key
+    return _load_key_text(PRIVATE_KEY_PATH.read_text(), str(PRIVATE_KEY_PATH))
 
 
 def build_code(private_key: ec.EllipticCurvePrivateKey, device_id: str, expires_epoch_day: int, plan: int) -> str:

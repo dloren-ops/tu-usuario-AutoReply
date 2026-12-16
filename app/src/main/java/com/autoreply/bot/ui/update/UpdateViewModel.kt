@@ -33,12 +33,30 @@ class UpdateViewModel(
 
     val currentVersion: String = BuildConfig.VERSION_NAME
 
+    private val _includeTests = MutableStateFlow(repository.includeTestVersions)
+    /** Solo dueno: si "Buscar actualizaciones" tambien trae las versiones de prueba. */
+    val includeTests: StateFlow<Boolean> = _includeTests.asStateFlow()
+
+    fun setIncludeTests(enabled: Boolean) {
+        repository.includeTestVersions = enabled
+        _includeTests.value = enabled
+        checkForUpdates(silent = false)
+    }
+
+    /**
+     * Si este telefono no es el del dueno, nunca se usan versiones de prueba
+     * (aunque el ajuste haya quedado guardado).
+     */
+    var isOwnerDevice: Boolean = false
+
     /** Consulta GitHub para ver si hay una version mas nueva. */
     fun checkForUpdates(silent: Boolean = false) {
         if (_state.value is UpdateUiState.Downloading) return
         viewModelScope.launch {
             if (!silent) _state.value = UpdateUiState.Checking
-            val latest = repository.fetchLatest()
+            val latest = repository.fetchLatest(
+                includeTests = isOwnerDevice && repository.includeTestVersions
+            )
             _state.value = when {
                 latest == null ->
                     if (silent) UpdateUiState.Idle
