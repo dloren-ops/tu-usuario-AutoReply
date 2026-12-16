@@ -143,10 +143,19 @@ fun RuleEditorDialog(
                         }
                     }
                     Text(
-                        text = "Categorias de grupo",
+                        text = "¿En qué grupos responde?",
                         style = MaterialTheme.typography.titleSmall
                     )
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        // "Todos": sin categorias ni grupos sueltos = todos los grupos.
+                        FilterChip(
+                            selected = selectedCategories.isEmpty() && selectedGroupIds.isEmpty(),
+                            onClick = {
+                                selectedCategories = emptySet()
+                                selectedGroupIds = emptySet()
+                            },
+                            label = { Text("Todos") }
+                        )
                         GroupCategory.forRules.forEach { cat ->
                             FilterChip(
                                 selected = cat in selectedCategories,
@@ -168,12 +177,32 @@ fun RuleEditorDialog(
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
 
+                    // Resumen: en cuantos de los grupos detectados respondera.
+                    val sendable = knownGroups.filter { it.category != GroupCategory.DO_NOT_SEND }
+                    val covered = if (selectedCategories.isEmpty() && selectedGroupIds.isEmpty()) {
+                        sendable.size
+                    } else {
+                        sendable.count { it.category in selectedCategories || it.id in selectedGroupIds }
+                    }
+                    if (knownGroups.isNotEmpty()) {
+                        Text(
+                            text = if (selectedCategories.isEmpty() && selectedGroupIds.isEmpty()) {
+                                "Respondera en todos los grupos ($covered)."
+                            } else {
+                                "Respondera en $covered de ${sendable.size} grupos."
+                            },
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                    }
+
                     Text(
-                        text = "Grupos permitidos (ademas de las categorias)",
+                        text = "Grupos",
                         style = MaterialTheme.typography.titleSmall
                     )
                     Text(
-                        text = "(sin categorias ni grupos marcados = todos los grupos)",
+                        text = "Los de la categoria elegida se marcan solos. " +
+                            "Puedes marcar ademas otros grupos sueltos.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -195,7 +224,11 @@ fun RuleEditorDialog(
                                 .verticalScroll(rememberScrollState())
                         ) {
                             knownGroups.forEach { group ->
-                                val isChecked = selectedGroupIds.contains(group.id)
+                                // Marcado por su categoria: se muestra con chulito y no se
+                                // puede quitar uno por uno (se quita desmarcando la categoria).
+                                val byCategory = group.category in selectedCategories
+                                val blocked = group.category == GroupCategory.DO_NOT_SEND
+                                val isChecked = !blocked && (byCategory || selectedGroupIds.contains(group.id))
                                 Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
@@ -204,6 +237,7 @@ fun RuleEditorDialog(
                                 ) {
                                     Checkbox(
                                         checked = isChecked,
+                                        enabled = !byCategory && !blocked,
                                         onCheckedChange = { checked ->
                                             selectedGroupIds = if (checked) {
                                                 selectedGroupIds + group.id
@@ -219,7 +253,11 @@ fun RuleEditorDialog(
                                         )
                                         if (group.category != GroupCategory.NONE) {
                                             Text(
-                                                text = group.category.label,
+                                                text = when {
+                                                    blocked -> "No enviar: nunca se le responde"
+                                                    byCategory -> "${group.category.label} (incluido por la categoria)"
+                                                    else -> group.category.label
+                                                },
                                                 style = MaterialTheme.typography.bodySmall,
                                                 color = MaterialTheme.colorScheme.primary
                                             )
