@@ -8,6 +8,7 @@ import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.core.stringSetPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.autoreply.bot.domain.model.AutoReplySettings
+import com.autoreply.bot.domain.model.ReplyFrequency
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 
@@ -28,6 +29,8 @@ class SettingsRepository(private val context: Context) {
         val COOLDOWN_SECONDS = intPreferencesKey("cooldown_seconds")
         val AWAY_ENABLED = booleanPreferencesKey("away_enabled")
         val AWAY_MESSAGE = stringPreferencesKey("away_message")
+        val AWAY_FREQUENCY = stringPreferencesKey("away_frequency")
+        val AWAY_EVERY_HOURS = intPreferencesKey("away_every_hours")
         val EXCLUDED_PACKAGES = stringSetPreferencesKey("excluded_packages")
         val RESTRICT_TO_APPS = booleanPreferencesKey("restrict_to_apps")
         val ALLOWED_PACKAGES = stringSetPreferencesKey("allowed_packages")
@@ -46,6 +49,9 @@ class SettingsRepository(private val context: Context) {
             cooldownSeconds = prefs[Keys.COOLDOWN_SECONDS] ?: defaults.cooldownSeconds,
             awayMessageEnabled = prefs[Keys.AWAY_ENABLED] ?: defaults.awayMessageEnabled,
             awayMessage = prefs[Keys.AWAY_MESSAGE] ?: defaults.awayMessage,
+            awayFrequency = prefs[Keys.AWAY_FREQUENCY]?.let { ReplyFrequency.fromStored(it) }
+                ?: defaults.awayFrequency,
+            awayEveryHours = prefs[Keys.AWAY_EVERY_HOURS]?.coerceIn(1, 720) ?: defaults.awayEveryHours,
             excludedPackages = prefs[Keys.EXCLUDED_PACKAGES] ?: defaults.excludedPackages,
             restrictToApps = prefs[Keys.RESTRICT_TO_APPS] ?: defaults.restrictToApps,
             allowedPackages = prefs[Keys.ALLOWED_PACKAGES] ?: defaults.allowedPackages
@@ -72,6 +78,10 @@ class SettingsRepository(private val context: Context) {
     suspend fun setAwayEnabled(value: Boolean) = edit { it[Keys.AWAY_ENABLED] = value }
 
     suspend fun setAwayMessage(value: String) = edit { it[Keys.AWAY_MESSAGE] = value }
+
+    suspend fun setAwayFrequency(value: ReplyFrequency) = edit { it[Keys.AWAY_FREQUENCY] = value.name }
+
+    suspend fun setAwayEveryHours(value: Int) = edit { it[Keys.AWAY_EVERY_HOURS] = value.coerceIn(1, 720) }
 
     suspend fun setExcludedPackages(packages: Set<String>) = edit {
         it[Keys.EXCLUDED_PACKAGES] = packages

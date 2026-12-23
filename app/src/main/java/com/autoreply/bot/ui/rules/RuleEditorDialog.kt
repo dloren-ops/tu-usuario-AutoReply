@@ -28,6 +28,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.foundation.text.KeyboardOptions
+import com.autoreply.bot.domain.model.GroupCategory
 import com.autoreply.bot.domain.model.KnownGroup
 import com.autoreply.bot.domain.model.MatchType
 import com.autoreply.bot.domain.model.ReplyFrequency
@@ -39,6 +40,8 @@ import com.autoreply.bot.domain.model.Rule
 fun RuleEditorDialog(
     initial: Rule?,
     knownGroups: List<KnownGroup>,
+    groupsEnabled: Boolean = true,
+    onEnableGroups: () -> Unit = {},
     onDismiss: () -> Unit,
     onSave: (Rule) -> Unit
 ) {
@@ -47,9 +50,10 @@ fun RuleEditorDialog(
     var title by remember { mutableStateOf(initial?.title ?: "") }
     var matchType by remember { mutableStateOf(initial?.matchType ?: MatchType.CONTAINS) }
     var scope by remember { mutableStateOf(initial?.scope ?: ReplyScope.ALL) }
-    var frequency by remember { mutableStateOf(initial?.frequency ?: ReplyFrequency.ALWAYS) }
+    var frequency by remember { mutableStateOf(initial?.frequency ?: ReplyFrequency.DEFAULT) }
     var everyHours by remember { mutableStateOf((initial?.everyHours ?: 24).toString()) }
     var selectedGroupIds by remember { mutableStateOf(initial?.allowedGroupIds ?: emptySet()) }
+    var selectedCategories by remember { mutableStateOf(initial?.allowedCategories ?: emptySet()) }
 
     val hoursValid = frequency != ReplyFrequency.EVERY_HOURS ||
         (everyHours.toIntOrNull()?.let { it in 1..720 } == true)
@@ -117,6 +121,7 @@ fun RuleEditorDialog(
                                 // Clear group selection when switching to INDIVIDUAL_ONLY
                                 if (sc == ReplyScope.INDIVIDUAL_ONLY) {
                                     selectedGroupIds = emptySet()
+                                    selectedCategories = emptySet()
                                 }
                             },
                             label = { Text(sc.label) }
@@ -126,19 +131,87 @@ fun RuleEditorDialog(
 
                 // --- Group selection section (visible for ALL or GROUPS_ONLY) ---
                 if (scope == ReplyScope.ALL || scope == ReplyScope.GROUPS_ONLY) {
+                    if (!groupsEnabled) {
+                        Text(
+                            text = "Ojo: las respuestas en grupos estan apagadas. " +
+                                "Mientras sigan apagadas, esta regla no respondera en ningun grupo.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.error
+                        )
+                        TextButton(onClick = onEnableGroups) {
+                            Text("Activar respuestas en grupos")
+                        }
+                    }
                     Text(
-                        text = "Grupos permitidos",
+                        text = "¿En qué grupos responde?",
+                        style = MaterialTheme.typography.titleSmall
+                    )
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        // "Todos": sin categorias ni grupos sueltos = todos los grupos.
+                        FilterChip(
+                            selected = selectedCategories.isEmpty() && selectedGroupIds.isEmpty(),
+                            onClick = {
+                                selectedCategories = emptySet()
+                                selectedGroupIds = emptySet()
+                            },
+                            label = { Text("Todos") }
+                        )
+                        GroupCategory.forRules.forEach { cat ->
+                            FilterChip(
+                                selected = cat in selectedCategories,
+                                onClick = {
+                                    selectedCategories = if (cat in selectedCategories) {
+                                        selectedCategories - cat
+                                    } else {
+                                        selectedCategories + cat
+                                    }
+                                },
+                                label = { Text(cat.label) }
+                            )
+                        }
+                    }
+                    Text(
+                        text = "Los grupos se clasifican en la pestaña Grupos. " +
+                            "A los grupos \"No enviar\" nunca se les responde.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+
+                    // Resumen: en cuantos de los grupos detectados respondera.
+                    val sendable = knownGroups.filter { it.category != GroupCategory.DO_NOT_SEND }
+                    val covered = if (selectedCategories.isEmpty() && selectedGroupIds.isEmpty()) {
+                        sendable.size
+                    } else {
+                        sendable.count { it.category in selectedCategories || it.id in selectedGroupIds }
+                    }
+                    if (knownGroups.isNotEmpty()) {
+                        Text(
+                            text = if (selectedCategories.isEmpty() && selectedGroupIds.isEmpty()) {
+                                "Respondera en todos los grupos ($covered)."
+                            } else {
+                                "Respondera en $covered de ${sendable.size} grupos."
+                            },
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                    }
+
+                    Text(
+                        text = "Grupos",
                         style = MaterialTheme.typography.titleSmall
                     )
                     Text(
-                        text = "(vacio = todos los grupos)",
+                        text = "Los de la categoria elegida se marcan solos. " +
+                            "Puedes marcar ademas otros grupos sueltos.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
 
                     if (knownGroups.isEmpty()) {
                         Text(
-                            text = "Aun no se han detectado grupos. Abre un chat de grupo para que aparezca aqui.",
+                            text = "Aun no se han detectado grupos. Un grupo aparece aqui cuando " +
+                                "llega un mensaje suyo con la notificacion visible (si el grupo esta " +
+                                "silenciado en WhatsApp, no llega notificacion y no se puede detectar).",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.padding(vertical = 4.dp)
@@ -151,7 +224,11 @@ fun RuleEditorDialog(
                                 .verticalScroll(rememberScrollState())
                         ) {
                             knownGroups.forEach { group ->
-                                val isChecked = selectedGroupIds.contains(group.id)
+                                // Marcado por su categoria: se muestra con chulito y no se
+                                // puede quitar uno por uno (se quita desmarcando la categoria).
+                                val byCategory = group.category in selectedCategories
+                                val blocked = group.category == GroupCategory.DO_NOT_SEND
+                                val isChecked = !blocked && (byCategory || selectedGroupIds.contains(group.id))
                                 Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
@@ -160,6 +237,7 @@ fun RuleEditorDialog(
                                 ) {
                                     Checkbox(
                                         checked = isChecked,
+                                        enabled = !byCategory && !blocked,
                                         onCheckedChange = { checked ->
                                             selectedGroupIds = if (checked) {
                                                 selectedGroupIds + group.id
@@ -173,6 +251,17 @@ fun RuleEditorDialog(
                                             text = group.groupName,
                                             style = MaterialTheme.typography.bodyMedium
                                         )
+                                        if (group.category != GroupCategory.NONE) {
+                                            Text(
+                                                text = when {
+                                                    blocked -> "No enviar: nunca se le responde"
+                                                    byCategory -> "${group.category.label} (incluido por la categoria)"
+                                                    else -> group.category.label
+                                                },
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.primary
+                                            )
+                                        }
                                         if (group.communityParent != null) {
                                             Text(
                                                 text = "Comunidad: ${group.communityParent}",
@@ -220,9 +309,24 @@ fun RuleEditorDialog(
                 if (frequency == ReplyFrequency.ONCE) {
                     Text(
                         "Respondera una sola vez a cada chat/grupo, aunque sigan " +
-                            "llegando mensajes."
+                            "llegando mensajes. Para que vuelva a enviar, apaga y " +
+                            "prende la regla.",
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                } else {
+                    Text(
+                        "Respondera como mucho una vez cada esas horas en cada " +
+                            "chat/grupo (nunca a cada mensaje).",
+                        style = MaterialTheme.typography.bodySmall
                     )
                 }
+                Text(
+                    "Al prender la regla, tambien contesta una vez los mensajes que " +
+                        "llegaron mientras estaba apagada, si siguen en tus notificaciones " +
+                        "(si ya abriste el chat o borraste la notificacion, WhatsApp no deja).",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
             }
         },
         confirmButton = {
@@ -237,7 +341,8 @@ fun RuleEditorDialog(
                         scope = scope,
                         frequency = frequency,
                         everyHours = everyHours.toIntOrNull()?.coerceIn(1, 720) ?: 24,
-                        allowedGroupIds = if (scope == ReplyScope.INDIVIDUAL_ONLY) emptySet() else selectedGroupIds
+                        allowedGroupIds = if (scope == ReplyScope.INDIVIDUAL_ONLY) emptySet() else selectedGroupIds,
+                        allowedCategories = if (scope == ReplyScope.INDIVIDUAL_ONLY) emptySet() else selectedCategories
                     )
                     onSave(rule)
                 }

@@ -1,15 +1,37 @@
 name: Build & Release APK
 
-# Compila el APK y publica un Release automaticamente en cada push a main.
-# La version se lee de app/build.gradle.kts (versionName).
+# Todo se maneja desde GitHub, sin compilar en la PC:
+#
+# - Cada cambio que llega a main (directo o uniendo un pull request) compila el
+#   APK, le pone SOLO la version siguiente (2.2 -> 2.3 -> 2.4...) y lo publica en
+#   Releases. La app lo ve en "Buscar actualizaciones" y se instala con un toque.
+#   Ya no hace falta subir versionCode/versionName a mano.
+# - Cada pull request compila una version de PRUEBA y la deja en Releases como
+#   "pre-release" (las apps de los clientes NO la ven) para instalarla en tu
+#   telefono y probar antes de unir.
+# - En los dos casos corre primero las pruebas automaticas; si fallan, no se
+#   publica nada.
 on:
   push:
     branches:
       - main
+    paths-ignore:
+      - "**.md"
+      - ".agents/**"
+      - "tools/generate_*.py"
+  pull_request:
+    paths-ignore:
+      - "**.md"
+      - ".agents/**"
+      - "tools/generate_*.py"
   workflow_dispatch:
 
 permissions:
   contents: write
+
+concurrency:
+  group: build-release-${{ github.ref }}
+  cancel-in-progress: false
 
 jobs:
   build:
@@ -24,27 +46,40 @@ jobs:
           distribution: temurin
           java-version: '17'
 
-      - name: Setup Android SDK
-        uses: android-actions/setup-android@v3
+      # El SDK de Android ya viene instalado en los servidores de GitHub
+      # (ANDROID_HOME). android-actions/setup-android@v3 dejo de funcionar: intenta
+      # instalar el paquete "tools", que Google ya retiro.
 
       - name: Grant execute permission for gradlew
         run: chmod +x ./gradlew
 
-      - name: Read app version
+      - name: Calcular la version
         id: ver
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENT: ${{ github.event_name }}
         run: |
-          VERSION=$(grep -m1 'versionName' app/build.gradle.kts | sed 's/.*"\(.*\)".*/\1/')
-          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
-          echo "Version detectada: $VERSION"
+          BASE=$(grep -m1 'versionName =' app/build.gradle.kts | grep -oP '\?: "\K[^"]+')
+          LATEST=$(gh api "repos/${{ github.repository }}/releases/latest" --jq '.tag_name // ""' 2>/dev/null) || LATEST=""
+          MODE=release
+          [ "$EVENT" = "pull_request" ] && MODE=test
+          python3 tools/ci/next_version.py --base "$BASE" --latest "$LATEST" --mode "$MODE" --run "${{ github.run_number }}" | tee -a "$GITHUB_OUTPUT"
+          echo "Base: $BASE | Ultima publicada: ${LATEST:-ninguna} | Modo: $MODE"
+
+      - name: Pruebas automaticas
+        run: ./gradlew testClientDebugUnitTest --no-daemon
 
       - name: Build debug APK (variante "client", la que se distribuye)
-        run: ./gradlew assembleClientDebug --no-daemon
+        run: >
+          ./gradlew assembleClientDebug --no-daemon
+          -PappVersionName=${{ steps.ver.outputs.name }}
+          -PappVersionCode=${{ steps.ver.outputs.code }}
 
       - name: Rename APK with version
         run: |
           mkdir -p out
           cp app/build/outputs/apk/client/debug/app-client-debug.apk \
-             out/AutoReply-v${{ steps.ver.outputs.version }}.apk
+             out/AutoReply-v${{ steps.ver.outputs.name }}.apk
 
       - name: Upload APK as workflow artifact
         uses: actions/upload-artifact@v4
@@ -52,15 +87,41 @@ jobs:
           name: AutoReply-apk
           path: out/*.apk
 
+      - name: Notas de la version (que cambio)
+        if: github.event_name != 'pull_request'
+        run: |
+          # En un "Merge pull request", el titulo del pull request va en el cuerpo del commit.
+          CHANGE="$(git log -1 --format=%b | sed '/^\s*$/d' | head -n1)"
+          SUBJECT="$(git log -1 --format=%s)"
+          case "$SUBJECT" in
+            "Merge pull request"*) [ -n "$CHANGE" ] || CHANGE="$SUBJECT" ;;
+            *) CHANGE="$SUBJECT" ;;
+          esac
+          printf '%s\n' "$CHANGE" > out/notes.md
+
       - name: Publish GitHub Release
+        if: github.event_name != 'pull_request'
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v${{ steps.ver.outputs.version }}
-          name: AutoReply v${{ steps.ver.outputs.version }}
+          tag_name: v${{ steps.ver.outputs.name }}
+          name: AutoReply v${{ steps.ver.outputs.name }}
           files: out/*.apk
           make_latest: true
-          body: |
-            APK de AutoReply v${{ steps.ver.outputs.version }} generado automaticamente.
+          body_path: out/notes.md
 
-            Descarga el archivo .apk de abajo e instalalo en tu telefono.
-            La propia app tambien detectara esta version desde "Buscar actualizaciones".
+      - name: Publicar version de PRUEBA (solo para ti)
+        if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: prueba-pr${{ github.event.pull_request.number }}-v${{ steps.ver.outputs.name }}
+          target_commitish: ${{ github.event.pull_request.head.sha }}
+          name: "PRUEBA cambio #${{ github.event.pull_request.number }} - v${{ steps.ver.outputs.name }}"
+          files: out/*.apk
+          prerelease: true
+          make_latest: false
+          body: |
+            Version de PRUEBA del cambio #${{ github.event.pull_request.number }}: ${{ github.event.pull_request.title }}
+
+            Sirve para probarla en tu telefono ANTES de unir el cambio. Los clientes
+            NO la ven en "Buscar actualizaciones". Descarga el .apk de abajo desde el
+            telefono e instalalo encima de la version que ya tienes.

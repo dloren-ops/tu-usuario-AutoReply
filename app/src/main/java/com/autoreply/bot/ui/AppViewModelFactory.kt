@@ -4,6 +4,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import com.autoreply.bot.di.AppContainer
 import com.autoreply.bot.ui.apps.AppSelectionViewModel
+import com.autoreply.bot.ui.groups.GroupsViewModel
 import com.autoreply.bot.ui.home.HomeViewModel
 import com.autoreply.bot.ui.license.LicenseViewModel
 import com.autoreply.bot.ui.logs.LogsViewModel
@@ -23,10 +24,18 @@ class AppViewModelFactory(private val container: AppContainer) : ViewModelProvid
                 HomeViewModel(container.settingsRepository, container.logRepository)
 
             modelClass.isAssignableFrom(RulesViewModel::class.java) ->
-                RulesViewModel(container.ruleRepository, container.replyStateRepository, container.knownGroupRepository)
+                RulesViewModel(
+                    container.ruleRepository,
+                    container.replyStateRepository,
+                    container.knownGroupRepository,
+                    container.settingsRepository
+                )
 
             modelClass.isAssignableFrom(SettingsViewModel::class.java) ->
-                SettingsViewModel(container.settingsRepository)
+                SettingsViewModel(container.settingsRepository, container.replyStateRepository)
+
+            modelClass.isAssignableFrom(GroupsViewModel::class.java) ->
+                GroupsViewModel(container.knownGroupRepository, container.settingsRepository)
 
             modelClass.isAssignableFrom(LogsViewModel::class.java) ->
                 LogsViewModel(container.logRepository)

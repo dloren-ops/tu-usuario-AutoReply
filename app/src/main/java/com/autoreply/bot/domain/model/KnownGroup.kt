@@ -10,5 +10,15 @@ data class KnownGroup(
     val groupName: String,
     val conversationKey: String,
     val lastSeenAt: Long,
-    val communityParent: String? = null
+    val communityParent: String? = null,
+    /** Categoria elegida por el usuario en la pestaña "Grupos". */
+    val category: GroupCategory = GroupCategory.NONE,
+    /**
+     * Que paso con el ultimo mensaje de este grupo: "Respondido con ..." o el
+     * motivo por el que NO se respondio. Se muestra en la pestaña "Grupos" para
+     * saber por que un grupo no recibio la respuesta. Null = aun sin datos.
+     */
+    val lastStatus: String? = null,
+    /** Cuando se guardo [lastStatus] (0 = nunca). */
+    val lastStatusAt: Long = 0L
 )

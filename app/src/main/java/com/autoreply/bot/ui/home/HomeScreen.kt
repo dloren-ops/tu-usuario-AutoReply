@@ -37,10 +37,12 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.autoreply.bot.domain.model.LicenseStatus
+import com.autoreply.bot.service.ListenerStatus
 import com.autoreply.bot.ui.license.LicenseSection
 import com.autoreply.bot.ui.license.LicenseViewModel
 import com.autoreply.bot.ui.update.UpdateSection
 import com.autoreply.bot.ui.update.UpdateViewModel
+import com.autoreply.bot.ui.util.TimeFormat
 
 @Composable
 fun HomeScreen(
@@ -49,8 +51,11 @@ fun HomeScreen(
     licenseViewModel: LicenseViewModel,
     permissionGranted: Boolean,
     onOpenPermissionSettings: () -> Unit,
+    onReconnect: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
+    val listenerConnected by ListenerStatus.connected.collectAsStateWithLifecycle()
+    val lastReceivedAt by ListenerStatus.lastReceivedAt.collectAsStateWithLifecycle()
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val licenseState by licenseViewModel.uiState.collectAsStateWithLifecycle()
     val licenseActive = licenseState.status is LicenseStatus.Active
@@ -77,8 +82,13 @@ fun HomeScreen(
 
             PermissionCard(
                 granted = permissionGranted,
-                onOpenSettings = onOpenPermissionSettings
+                connected = listenerConnected,
+                lastReceivedAt = lastReceivedAt,
+                onOpenSettings = onOpenPermissionSettings,
+                onReconnect = onReconnect
             )
+
+            BatteryCard()
 
             // Tarjeta principal: interruptor maestro.
             Card(
@@ -134,7 +144,11 @@ fun HomeScreen(
                 )
             }
 
-            UpdateSection(viewModel = updateViewModel)
+            // El telefono del dueno tiene el codigo de 10 anos; los alquileres duran
+            // como mucho 12 meses. Solo el dueno ve "Recibir versiones de prueba".
+            val isOwnerDevice = (licenseState.status as? LicenseStatus.Active)
+                ?.let { it.daysLeft > 400 } == true
+            UpdateSection(viewModel = updateViewModel, isOwnerDevice = isOwnerDevice)
 
             Spacer(Modifier.size(8.dp))
         }
@@ -144,7 +158,7 @@ fun HomeScreen(
 @Composable
 private fun HeaderBanner(
     enabled: Boolean,
-    totalReplies: Int
+    totalReplies: Long
 ) {
     Box(
         modifier = Modifier
@@ -212,8 +226,17 @@ private fun HeaderBanner(
 @Composable
 private fun PermissionCard(
     granted: Boolean,
-    onOpenSettings: () -> Unit
+    connected: Boolean,
+    lastReceivedAt: Long,
+    onOpenSettings: () -> Unit,
+    onReconnect: () -> Unit
 ) {
+    // Permiso concedido pero el telefono dejo desconectado el lector: la app no
+    // ve ningun mensaje aunque diga "Permiso concedido".
+    if (granted && !connected) {
+        DisconnectedCard(onReconnect = onReconnect, onOpenSettings = onOpenSettings)
+        return
+    }
     Card(
         modifier = Modifier.fillMaxWidth(),
         colors = CardDefaults.cardColors(
@@ -245,7 +268,12 @@ private fun PermissionCard(
                 )
                 Text(
                     if (granted) {
-                        "La app puede leer y responder notificaciones."
+                        "Conectado: la app lee y responde notificaciones." +
+                            if (lastReceivedAt > 0L) {
+                                " Ultima notificacion recibida: ${TimeFormat.formatTimestamp(lastReceivedAt)}."
+                            } else {
+                                ""
+                            }
                     } else {
                         "Necesita acceso a las notificaciones."
                     },
@@ -260,6 +288,48 @@ private fun PermissionCard(
                         containerColor = MaterialTheme.colorScheme.tertiary
                     )
                 ) { Text("Activar") }
+            }
+        }
+    }
+}
+
+@Composable
+private fun DisconnectedCard(onReconnect: () -> Unit, onOpenSettings: () -> Unit) {
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer)
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                Icon(
+                    imageVector = Icons.Default.Warning,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.error,
+                    modifier = Modifier.size(32.dp)
+                )
+                Text(
+                    "La app no esta recibiendo mensajes",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold
+                )
+            }
+            Text(
+                "El permiso esta concedido, pero el telefono desconecto el lector de " +
+                    "notificaciones. Toca \"Reconectar\". Si en unos segundos sigue este aviso, " +
+                    "toca \"Abrir ajustes\", apaga AutoReply y vuelve a prenderlo.",
+                style = MaterialTheme.typography.bodySmall
+            )
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Button(
+                    onClick = onReconnect,
+                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error)
+                ) { Text("Reconectar") }
+                Button(onClick = onOpenSettings) { Text("Abrir ajustes") }
             }
         }
     }

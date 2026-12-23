@@ -2,6 +2,8 @@ package com.autoreply.bot.ui.settings
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -32,10 +34,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.autoreply.bot.domain.model.ReplyFrequency
 import com.autoreply.bot.ui.util.TimeFormat
 import kotlin.math.roundToInt
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun SettingsScreen(
     viewModel: SettingsViewModel,
@@ -91,6 +94,27 @@ fun SettingsScreen(
             }
         }
 
+        // --- Grupos ---
+        SettingCard(title = "Chats de grupo") {
+            ToggleRow(
+                label = "Responder en grupos",
+                checked = settings.replyToGroups,
+                onCheckedChange = viewModel::setReplyToGroups
+            )
+            Text(
+                "Si esta apagado, no se responde en ningun grupo. Los grupos se " +
+                    "clasifican en la pestana Grupos.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            Text(
+                "Los grupos silenciados en WhatsApp no muestran notificacion, " +
+                    "asi que la app no los puede ver ni responder.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+
         // --- Mensaje de ausencia ---
         SettingCard(title = "Mensaje de ausencia") {
             ToggleRow(
@@ -104,15 +128,32 @@ fun SettingsScreen(
                 label = { Text("Texto del mensaje") },
                 modifier = Modifier.fillMaxWidth()
             )
-        }
-
-        // --- Grupos ---
-        SettingCard(title = "Chats de grupo") {
-            ToggleRow(
-                label = "Responder tambien en grupos",
-                checked = settings.replyToGroups,
-                onCheckedChange = viewModel::setReplyToGroups
-            )
+            Text("Frecuencia en cada chat/grupo")
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                ReplyFrequency.entries.forEach { f ->
+                    FilterChip(
+                        selected = settings.awayFrequency == f,
+                        onClick = { viewModel.setAwayFrequency(f) },
+                        label = { Text(f.label) }
+                    )
+                }
+            }
+            if (settings.awayFrequency == ReplyFrequency.EVERY_HOURS) {
+                Text("Como mucho una vez cada ${settings.awayEveryHours} h por chat/grupo")
+                Slider(
+                    value = settings.awayEveryHours.coerceIn(1, 72).toFloat(),
+                    onValueChange = { viewModel.setAwayEveryHours(it.roundToInt()) },
+                    valueRange = 1f..72f,
+                    steps = 70
+                )
+            } else {
+                Text(
+                    "Se envia una sola vez a cada chat/grupo. Para volver a enviarlo, " +
+                        "apaga y prende el mensaje de ausencia.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
         }
 
         // --- Anti-spam ---
@@ -189,6 +230,15 @@ private fun ScheduleCard(
             checked = enabled,
             onCheckedChange = onEnabledChange
         )
+
+        if (!enabled) {
+            Text(
+                "Apagado: responde a cualquier hora. Enciendelo para elegir la hora " +
+                    "de inicio, la hora de fin y los dias.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
 
         if (enabled) {
             Row(

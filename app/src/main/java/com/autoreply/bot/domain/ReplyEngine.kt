@@ -1,6 +1,7 @@
 package com.autoreply.bot.domain
 
 import com.autoreply.bot.domain.model.AutoReplySettings
+import com.autoreply.bot.domain.model.GroupCategory
 import com.autoreply.bot.domain.model.MatchType
 import com.autoreply.bot.domain.model.ReplyScope
 import com.autoreply.bot.domain.model.Rule
@@ -34,36 +35,106 @@ object ReplyEngine {
         rules: List<Rule>,
         settings: AutoReplySettings,
         isGroup: Boolean,
-        groupId: Long? = null
-    ): Decision? {
-        val trimmed = message.trim()
-        if (trimmed.isEmpty()) return null
+        groupId: Long? = null,
+        groupCategory: GroupCategory? = null
+    ): Decision? = candidates(message, rules, settings, isGroup, groupId, groupCategory).firstOrNull()
 
-        // 1) Primera regla que coincida en texto, alcance (grupo/individual) y filtro de grupo.
-        val matched = rules.firstOrNull {
-            it.enabled && scopeMatches(it.scope, isGroup) && groupAllowed(it, isGroup, groupId) && matches(trimmed, it)
+    /**
+     * Todas las respuestas posibles para un mensaje, en orden de preferencia:
+     * cada regla que coincide (en orden de prioridad) y, SOLO si ninguna regla
+     * coincide, el mensaje de ausencia.
+     *
+     * Se devuelven todas (y no solo la primera) porque la primera puede estar
+     * en espera por su frecuencia ("una vez" / "cada X horas"): en ese caso se
+     * prueba la siguiente regla que coincide, en vez de no responder nada.
+     */
+    fun candidates(
+        message: String,
+        rules: List<Rule>,
+        settings: AutoReplySettings,
+        isGroup: Boolean,
+        groupId: Long? = null,
+        groupCategory: GroupCategory? = null
+    ): List<Decision> {
+        val trimmed = message.trim()
+        if (trimmed.isEmpty()) return emptyList()
+
+        // Grupos marcados "No enviar": nunca se responde nada (ni reglas ni ausencia).
+        if (isGroup && groupCategory == GroupCategory.DO_NOT_SEND) return emptyList()
+
+        // 1) Reglas que coinciden en texto, alcance (grupo/individual) y filtro de grupo.
+        val matched = rules.filter {
+            it.enabled && scopeMatches(it.scope, isGroup) && groupAllowed(it, isGroup, groupId, groupCategory) && matches(trimmed, it)
         }
-        if (matched != null) return Decision(matched.response, matched)
+        if (matched.isNotEmpty()) return matched.map { Decision(it.response, it) }
 
         // 2) Mensaje de ausencia global (si esta activo).
         if (settings.awayMessageEnabled && settings.awayMessage.isNotBlank()) {
-            return Decision(settings.awayMessage, null)
+            return listOf(Decision(settings.awayMessage, null))
         }
 
-        return null
+        return emptyList()
     }
 
     /**
+     * Explica, en palabras simples, por que [candidates] no dio ninguna respuesta
+     * para este mensaje. Se muestra en la pestaña "Grupos" para que el usuario
+     * sepa por que un grupo no recibio el mensaje.
+     */
+    fun explainNoCandidates(
+        message: String,
+        rules: List<Rule>,
+        isGroup: Boolean,
+        groupId: Long? = null,
+        groupCategory: GroupCategory? = null
+    ): String {
+        val trimmed = message.trim()
+        if (isGroup && groupCategory == GroupCategory.DO_NOT_SEND) {
+            return "No se respondio: el grupo esta en \"No enviar\"."
+        }
+        val active = rules.filter { it.enabled && scopeMatches(it.scope, isGroup) }
+        if (active.isEmpty()) {
+            return if (isGroup) {
+                "No se respondio: ninguna regla encendida responde en grupos."
+            } else {
+                "No se respondio: ninguna regla encendida responde en chats individuales."
+            }
+        }
+        // La palabra coincide, pero el grupo no esta elegido en la regla.
+        val blockedByGroup = active.firstOrNull {
+            matches(trimmed, it) && !groupAllowed(it, isGroup, groupId, groupCategory)
+        }
+        if (blockedByGroup != null) {
+            return "No se respondio: este grupo no esta marcado en la regla " +
+                "\"${ruleName(blockedByGroup)}\" (ni por grupo ni por categoria)."
+        }
+        return "No se respondio: el mensaje no tiene la palabra clave de ninguna regla " +
+            "para este grupo, y el mensaje de ausencia esta apagado."
+    }
+
+    /** Nombre corto de una regla para mostrarlo al usuario. */
+    fun ruleName(rule: Rule): String =
+        rule.title.trim().ifBlank { rule.keyword.trim().ifBlank { "Cualquier mensaje" } }
+
+    /**
      * Comprueba si el grupo esta permitido por la regla.
-     * - Si allowedGroupIds esta vacio, la regla aplica a todos (comportamiento actual).
      * - Si no es grupo, no se filtra (el scope ya controla eso).
+     * - Si la regla no elige grupos NI categorias, aplica a todos (comportamiento anterior).
+     * - Si elige grupos y/o categorias, aplica al grupo si esta en los grupos
+     *   elegidos O su categoria esta entre las elegidas.
      * - Si groupId es null (grupo no esta aun en la BD), se permite (no bloquear en primer contacto).
      */
-    fun groupAllowed(rule: Rule, isGroup: Boolean, groupId: Long?): Boolean {
-        if (rule.allowedGroupIds.isEmpty()) return true
+    fun groupAllowed(
+        rule: Rule,
+        isGroup: Boolean,
+        groupId: Long?,
+        groupCategory: GroupCategory? = null
+    ): Boolean {
         if (!isGroup) return true
+        if (rule.allowedGroupIds.isEmpty() && rule.allowedCategories.isEmpty()) return true
         if (groupId == null) return true
-        return groupId in rule.allowedGroupIds
+        return groupId in rule.allowedGroupIds ||
+            (groupCategory != null && groupCategory in rule.allowedCategories)
     }
 
     /** Comprueba si el alcance de la regla aplica a este tipo de conversacion. */

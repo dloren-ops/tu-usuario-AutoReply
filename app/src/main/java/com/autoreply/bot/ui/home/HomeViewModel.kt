@@ -13,7 +13,7 @@ import kotlinx.coroutines.launch
 
 data class HomeUiState(
     val settings: AutoReplySettings = AutoReplySettings(),
-    val totalReplies: Int = 0
+    val totalReplies: Long = 0
 )
 
 class HomeViewModel(
@@ -22,8 +22,8 @@ class HomeViewModel(
 ) : ViewModel() {
 
     val uiState: StateFlow<HomeUiState> =
-        combine(settingsRepository.settings, logRepository.recentLogs) { settings, logs ->
-            HomeUiState(settings = settings, totalReplies = logs.size)
+        combine(settingsRepository.settings, logRepository.totalSent) { settings, total ->
+            HomeUiState(settings = settings, totalReplies = total)
         }.stateIn(
             scope = viewModelScope,
             started = SharingStarted.WhileSubscribed(5_000),
