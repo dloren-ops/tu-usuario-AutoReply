@@ -27,6 +27,7 @@ class SettingsRepository(private val context: Context) {
         val ACTIVE_DAYS = stringSetPreferencesKey("active_days")
         val REPLY_TO_GROUPS = booleanPreferencesKey("reply_to_groups")
         val COOLDOWN_SECONDS = intPreferencesKey("cooldown_seconds")
+        val SEND_ALL_MATCHING = booleanPreferencesKey("send_all_matching")
         val AWAY_ENABLED = booleanPreferencesKey("away_enabled")
         val AWAY_MESSAGE = stringPreferencesKey("away_message")
         val AWAY_FREQUENCY = stringPreferencesKey("away_frequency")
@@ -47,6 +48,7 @@ class SettingsRepository(private val context: Context) {
                 ?: defaults.activeDays,
             replyToGroups = prefs[Keys.REPLY_TO_GROUPS] ?: defaults.replyToGroups,
             cooldownSeconds = prefs[Keys.COOLDOWN_SECONDS] ?: defaults.cooldownSeconds,
+            sendAllMatching = prefs[Keys.SEND_ALL_MATCHING] ?: defaults.sendAllMatching,
             awayMessageEnabled = prefs[Keys.AWAY_ENABLED] ?: defaults.awayMessageEnabled,
             awayMessage = prefs[Keys.AWAY_MESSAGE] ?: defaults.awayMessage,
             awayFrequency = prefs[Keys.AWAY_FREQUENCY]?.let { ReplyFrequency.fromStored(it) }
@@ -74,6 +76,8 @@ class SettingsRepository(private val context: Context) {
     suspend fun setReplyToGroups(value: Boolean) = edit { it[Keys.REPLY_TO_GROUPS] = value }
 
     suspend fun setCooldownSeconds(value: Int) = edit { it[Keys.COOLDOWN_SECONDS] = value }
+
+    suspend fun setSendAllMatching(value: Boolean) = edit { it[Keys.SEND_ALL_MATCHING] = value }
 
     suspend fun setAwayEnabled(value: Boolean) = edit { it[Keys.AWAY_ENABLED] = value }
 
