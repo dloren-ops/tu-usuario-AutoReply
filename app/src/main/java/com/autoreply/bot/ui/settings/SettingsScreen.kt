@@ -156,6 +156,33 @@ fun SettingsScreen(
             }
         }
 
+        // --- Varias reglas para el mismo chat ---
+        SettingCard(title = "Varias reglas activas") {
+            ToggleRow(
+                label = "Enviar todas las reglas activas",
+                checked = settings.sendAllMatching,
+                onCheckedChange = viewModel::setSendAllMatching
+            )
+            Text(
+                if (settings.sendAllMatching) {
+                    "Con un solo mensaje que llegue, salen todas las reglas que ya " +
+                        "toquen en ese chat, una por una y con la pausa de Anti-spam " +
+                        "(abajo, minimo 10 s). Cada regla lleva su propia cuenta de horas."
+                } else {
+                    "Por cada mensaje que llega sale una sola regla; las demas esperan " +
+                        "su turno en el siguiente mensaje de ese chat."
+                },
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            Text(
+                "WhatsApp puede bloquear un numero que manda muchos mensajes " +
+                    "automaticos. Usalo solo en chats que esperan esos mensajes.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+
         // --- Anti-spam ---
         SettingCard(title = "Anti-spam") {
             Text("Tiempo minimo entre respuestas al mismo contacto: ${settings.cooldownSeconds} s")

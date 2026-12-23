@@ -8,6 +8,7 @@ import android.content.ComponentName
 import android.content.Intent
 import android.os.Build
 import android.os.Bundle
+import android.os.PowerManager
 import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
 import android.util.Log
@@ -33,6 +34,8 @@ import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 
 /**
  * Servicio que escucha las notificaciones de otras apps y responde
@@ -90,6 +93,36 @@ class AutoReplyNotificationListener : NotificationListenerService() {
          * los mensajes que llegaron desde [since] y no se pudieron ver.
          */
         data class CatchUp(val since: Long) : PendingScan
+
+        /**
+         * A un chat ya contestado le faltan otras reglas que tambien tocan
+         * (ajuste "Enviar todas las reglas activas", ver [followUpLater]).
+         */
+        data object FollowUp : PendingScan
+    }
+
+    /**
+     * Lo que falta contestar en un chat. Se guarda la notificacion entera para
+     * poder usar su boton "Responder" aunque WhatsApp ya la haya quitado de la
+     * barra al contestar la primera vez.
+     */
+    private class FollowUps {
+        /** Ultimo mensaje por cada grupo de reglas que activa; el mas nuevo, al final. */
+        val messages = LinkedHashMap<List<Long?>, StatusBarNotification>()
+
+        /** Turno que esta esperando su hora (null = ninguno). */
+        var timer: Job? = null
+    }
+
+    /** Respuestas que faltan, por chat. Solo se usa desde el hilo principal. */
+    private val followUps = HashMap<String, FollowUps>()
+
+    /** Las respuestas que faltan salen de una en una, aunque sean de varios chats. */
+    private val followUpGate = Mutex()
+
+    private val wakeLock by lazy {
+        (getSystemService(POWER_SERVICE) as PowerManager)
+            .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "AutoReply:respuestas")
     }
 
     /** Carga del estado de frecuencia guardado (los repasos esperan a que termine). */
@@ -233,6 +266,68 @@ class AutoReplyNotificationListener : NotificationListenerService() {
         }
     }
 
+    /**
+     * "Enviar todas las reglas activas": deja anotado que a este mensaje aun le
+     * faltan respuestas y prepara el turno de la siguiente para dentro de
+     * [waitMillis]. Asi cada regla sale por su cuenta, sin esperar a que llegue
+     * otro mensaje. Si WhatsApp no la acepta, esa regla sale con el proximo.
+     */
+    private fun followUpLater(chat: String, rules: List<Long?>, sbn: StatusBarNotification, waitMillis: Long) {
+        val queue = followUps.getOrPut(chat) { FollowUps() }
+        // De los mensajes que activan las mismas reglas basta con el mas nuevo.
+        queue.messages.entries.removeAll { it.key == rules || it.value === sbn }
+        queue.messages[rules] = sbn
+        scheduleFollowUp(chat, queue, waitMillis)
+    }
+
+    private fun scheduleFollowUp(chat: String, queue: FollowUps, waitMillis: Long) {
+        // Un solo turno por chat: al llegar su hora revisa todo lo que falte.
+        if (queue.timer != null) return
+        keepAwake(waitMillis)
+        queue.timer = scope.launch(Dispatchers.Main) {
+            delay(waitMillis)
+            followUpGate.withLock {
+                queue.timer = null
+                if (runFollowUp(chat, queue)) delay(PENDING_SCAN_GAP_MS)
+            }
+        }
+    }
+
+    /** Envia la siguiente respuesta que falte en ese chat. Devuelve true si envio una. */
+    private fun runFollowUp(chat: String, queue: FollowUps): Boolean {
+        var replied = false
+        // Lo mas nuevo primero. Si al mensaje le siguen faltando respuestas,
+        // handleNotification lo vuelve a anotar con su proximo turno.
+        while (!replied && queue.timer == null && queue.messages.isNotEmpty()) {
+            val sbn = queue.messages.remove(queue.messages.keys.last()) ?: break
+            replied = try {
+                handleNotification(sbn, PendingScan.FollowUp)
+            } catch (t: Throwable) {
+                Log.w(TAG, "Error enviando las respuestas que faltan", t)
+                false
+            }
+        }
+        if (queue.messages.isEmpty()) {
+            followUps.remove(chat)
+        } else {
+            scheduleFollowUp(chat, queue, ReplyGuard.followUpPause(settings.cooldownSeconds * 1000L))
+        }
+        return replied
+    }
+
+    /**
+     * Evita que el telefono se duerma (con la pantalla apagada) antes del turno
+     * siguiente; dormido, la pausa se alargaria hasta que algo lo despierte. Se
+     * suelta solo al pasar ese tiempo.
+     */
+    private fun keepAwake(waitMillis: Long) {
+        try {
+            wakeLock.acquire(waitMillis.coerceAtMost(MAX_AWAKE_MS) + AWAKE_MARGIN_MS)
+        } catch (t: Throwable) {
+            Log.w(TAG, "No se pudo mantener despierto el telefono", t)
+        }
+    }
+
     override fun onNotificationPosted(sbn: StatusBarNotification) {
         ListenerStatus.notificationReceived(System.currentTimeMillis())
         try {
@@ -252,6 +347,8 @@ class AutoReplyNotificationListener : NotificationListenerService() {
         if (sbn.packageName == packageName) return false
 
         val s = settings
+        // Se apago "Enviar todas las reglas activas": no se sigue.
+        if (scan == PendingScan.FollowUp && !s.sendAllMatching) return false
 
         val notification = sbn.notification ?: return false
 
@@ -379,10 +476,12 @@ class AutoReplyNotificationListener : NotificationListenerService() {
         val groupId = group?.id
         val groupCategory = group?.category
 
-        // Guarda en el grupo que paso con este mensaje (pestaña "Grupos").
-        fun groupStatus(text: String) {
+        // Guarda en el grupo que paso con este mensaje (pestaña "Grupos"). Al
+        // seguir con las reglas que faltan solo se anota lo importante: "ya no
+        // queda ninguna" taparia el "Respondido" de la anterior.
+        fun groupStatus(text: String, important: Boolean = false) {
             diag(text)
-            if (groupId == null) return
+            if (groupId == null || (scan == PendingScan.FollowUp && !important)) return
             scope.launch { app.container.knownGroupRepository.setStatus(groupId, text, now) }
         }
 
@@ -447,7 +546,7 @@ class AutoReplyNotificationListener : NotificationListenerService() {
         }
         // Al revisar mensajes que ya esperaban, solo cuenta lo que se acaba de prender.
         val candidates = when (scan) {
-            null, PendingScan.All, is PendingScan.CatchUp -> allCandidates
+            null, PendingScan.All, PendingScan.FollowUp, is PendingScan.CatchUp -> allCandidates
             is PendingScan.Rules -> allCandidates.filter { d -> d.rule?.let { it.id in scan.ids } == true }
             PendingScan.Away -> allCandidates.filter { it.rule == null }
         }
@@ -463,8 +562,27 @@ class AutoReplyNotificationListener : NotificationListenerService() {
             options = candidates.map { it to ReplyGuard.limitFor(it, s, conversationKey) },
             cooldownMillis = s.cooldownSeconds * 1000L,
             now = now,
-            justActivated = scan is PendingScan.Rules || scan == PendingScan.Away
+            justActivated = scan is PendingScan.Rules || scan == PendingScan.Away || scan == PendingScan.FollowUp,
+            messageTime = if (scan == PendingScan.FollowUp) messageStamp else null
         ) ?: return false
+
+        // "Enviar todas las reglas activas": si a este mensaje aun le falta otra
+        // regla que ya toca, se anota para enviarla cuando pase la pausa.
+        fun followUpIfNeeded(): Boolean {
+            // Al prender una regla, puede que se esten prendiendo mas: se vuelve a
+            // mirar tras la pausa, porque WhatsApp ya habra cerrado la notificacion
+            // y las que se prendan ahora no la encontrarian en la barra.
+            val wait = reservation.nextInMillis
+                ?: if (scan is PendingScan.Rules && reservation is ReplyGuard.Reservation.Reserved) {
+                    ReplyGuard.followUpPause(s.cooldownSeconds * 1000L)
+                } else {
+                    null
+                }
+            if (!s.sendAllMatching || wait == null) return false
+            followUpLater(conversationKey, allCandidates.map { it.rule?.id }, sbn, wait)
+            return true
+        }
+
         val (decision, limit) = when (reservation) {
             is ReplyGuard.Reservation.Reserved -> reservation.choice to reservation.limit
             // Mismo mensaje que ya se respondio (re-publicacion): no cambia el estado.
@@ -472,28 +590,57 @@ class AutoReplyNotificationListener : NotificationListenerService() {
                 diag("Mismo mensaje que ya se respondio (WhatsApp actualizo la notificacion).")
                 return false
             }
-            is ReplyGuard.Reservation.Cooldown -> {
-                groupStatus(
-                    "No se respondio: ya se habia respondido en este grupo hace menos de " +
-                        "${s.cooldownSeconds} s (tiempo minimo entre respuestas, en Ajustes)."
+            // Segundos despues de responder: casi siempre es la misma notificacion.
+            is ReplyGuard.Reservation.JustReplied -> {
+                diag(
+                    if (followUpIfNeeded()) {
+                        WAITING_TURN
+                    } else {
+                        "Mismo mensaje que ya se respondio (WhatsApp actualizo la notificacion)."
+                    }
                 )
                 return false
             }
+            is ReplyGuard.Reservation.Cooldown -> {
+                if (followUpIfNeeded()) {
+                    diag(WAITING_TURN)
+                } else {
+                    groupStatus(
+                        "No se respondio: ya se habia respondido en este grupo hace menos de " +
+                            "${s.cooldownSeconds} s (tiempo minimo entre respuestas, en Ajustes)."
+                    )
+                }
+                return false
+            }
             is ReplyGuard.Reservation.Frequency -> {
-                groupStatus(frequencyStatus(candidates.first(), reservation.nextAllowedAt))
+                // A la regla que sigue le faltan unos minutos: se la espera.
+                if (scan == PendingScan.FollowUp) followUpIfNeeded()
+                groupStatus(frequencyStatus(candidates, reservation.nextAllowedAt))
                 return false
             }
         }
 
-        val sent = sendReply(replyAction, decision.text)
+        val sent = sendReply(replyAction, decision.text) ||
+            // El boton guardado ya no sirve: probar con el que tenga ahora ese chat.
+            (scan == PendingScan.FollowUp && currentReplyAction(sbn)?.let { sendReply(it, decision.text) } == true)
         if (!sent) {
             ReplyGuard.rollback(conversationKey, contactKey, limit)
-            groupStatus("No se respondio: WhatsApp no acepto la respuesta (se intentara con el proximo mensaje).")
+            groupStatus(
+                if (scan == PendingScan.FollowUp) {
+                    "Respondido en parte: WhatsApp no acepto mas respuestas a ese mensaje. " +
+                        "Las reglas que faltan salen con el proximo."
+                } else {
+                    "No se respondio: WhatsApp no acepto la respuesta (se intentara con el proximo mensaje)."
+                },
+                important = true
+            )
             return false
         }
+        followUpIfNeeded()
         groupStatus(
             "Respondido" + (decision.rule?.let { " con la regla \"${ReplyEngine.ruleName(it)}\"" }
-                ?: " con el mensaje de ausencia") + "."
+                ?: " con el mensaje de ausencia") + ".",
+            important = true
         )
 
         // Persistir el estado de frecuencia (regla o ausencia) + conversacion.
@@ -516,16 +663,26 @@ class AutoReplyNotificationListener : NotificationListenerService() {
         return true
     }
 
-    /** Motivo legible cuando la regla ya respondio en este grupo y esta en espera. */
-    private fun frequencyStatus(first: ReplyEngine.Decision, nextAllowedAt: Long?): String {
-        val what = first.rule?.let { "la regla \"${ReplyEngine.ruleName(it)}\"" } ?: "el mensaje de ausencia"
-        return if (nextAllowedAt == null) {
+    /** Motivo legible cuando lo que toca ya respondio en este grupo y esta en espera. */
+    private fun frequencyStatus(candidates: List<ReplyEngine.Decision>, nextAllowedAt: Long?): String {
+        val since = nextAllowedAt?.let {
+            java.text.SimpleDateFormat("dd/MM HH:mm", java.util.Locale.getDefault()).format(java.util.Date(it))
+        }
+        if (candidates.size > 1) {
+            return "No se respondio: las ${candidates.size} reglas que tocan ya respondieron en este grupo" +
+                if (since == null) {
+                    " una vez. Para que vuelvan a enviar, apagalas y prendelas."
+                } else {
+                    "; la siguiente sale desde el $since."
+                }
+        }
+        val what = candidates.first().rule?.let { "la regla \"${ReplyEngine.ruleName(it)}\"" }
+            ?: "el mensaje de ausencia"
+        return if (since == null) {
             "No se respondio: $what ya respondio una vez en este grupo. " +
                 "Para que vuelva a enviar, apagala y prendela."
         } else {
-            "No se respondio: $what ya respondio en este grupo; vuelve a responder desde el " +
-                java.text.SimpleDateFormat("dd/MM HH:mm", java.util.Locale.getDefault())
-                    .format(java.util.Date(nextAllowedAt)) + "."
+            "No se respondio: $what ya respondio en este grupo; vuelve a responder desde el $since."
         }
     }
 
@@ -602,6 +759,28 @@ class AutoReplyNotificationListener : NotificationListenerService() {
         }
     }
 
+    /**
+     * Boton "Responder" de la notificacion que ese mismo chat tiene AHORA en la
+     * barra, si hay una. Se comprueba tambien el nombre y el id del chat: nunca
+     * se debe mandar a un chat la respuesta de otro.
+     */
+    private fun currentReplyAction(sbn: StatusBarNotification): Notification.Action? {
+        val current = try {
+            activeNotifications?.firstOrNull { it.key == sbn.key }?.notification
+        } catch (t: Throwable) {
+            Log.w(TAG, "No se pudo leer la notificacion actual del chat", t)
+            null
+        } ?: return null
+        val sameChat = current.shortcutId == sbn.notification.shortcutId && chatTitle(current) == chatTitle(sbn.notification)
+        return if (sameChat) findReplyAction(current) else null
+    }
+
+    private fun chatTitle(notification: Notification): String {
+        val conversation = notification.extras.getCharSequence(Notification.EXTRA_CONVERSATION_TITLE)?.toString()
+        val title = notification.extras.getCharSequence(Notification.EXTRA_TITLE)?.toString().orEmpty()
+        return ConversationParser.cleanName(conversation?.ifBlank { null } ?: title)
+    }
+
     /** Envia el texto usando el PendingIntent y RemoteInput de la accion. */
     private fun sendReply(action: Notification.Action, text: String): Boolean {
         val remoteInputs = action.remoteInputs ?: return false
@@ -657,5 +836,11 @@ class AutoReplyNotificationListener : NotificationListenerService() {
         private const val HEARTBEAT_INTERVAL_MS = 60_000L
         /** Si entre dos latidos pasan mas de 3 min, la app estuvo dormida. */
         private const val SLEEP_GAP_MS = 3 * 60_000L
+
+        /** Tope y margen de [keepAwake] (la pausa mas larga en Ajustes es de 10 min). */
+        private const val MAX_AWAKE_MS = 15 * 60_000L
+        private const val AWAKE_MARGIN_MS = 30_000L
+        private const val WAITING_TURN =
+            "En espera: se contesta cuando pase el tiempo minimo entre respuestas (Ajustes)."
     }
 }

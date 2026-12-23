@@ -41,6 +41,9 @@ class SettingsViewModel(
     fun setCooldownSeconds(value: Int) =
         launch { settingsRepository.setCooldownSeconds(value) }
 
+    fun setSendAllMatching(value: Boolean) =
+        launch { settingsRepository.setSendAllMatching(value) }
+
     fun setAwayEnabled(value: Boolean) = launch {
         settingsRepository.setAwayEnabled(value)
         // Al REACTIVAR el mensaje de ausencia, vuelve a enviarse a todos los chats

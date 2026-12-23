@@ -174,4 +174,109 @@ class ReplyGuardTest {
         assertTrue(ReplyGuard.tryReserveFirstDetailed(conv, conv, "otro|2", ruleOpt, 0, t0 + 180_000)
             is ReplyGuard.Reservation.Reserved)
     }
+
+    // --- Varias reglas para el mismo chat ---
+
+    private val anyRules = (1L..5L).map {
+        Rule(id = it, keyword = "", response = "M$it", matchType = MatchType.ANY,
+            frequency = ReplyFrequency.EVERY_HOURS, everyHours = 12)
+    }
+
+    private fun options(rules: List<Rule>) = rules.map {
+        val decision = ReplyEngine.Decision(it.response, it)
+        decision to ReplyGuard.limitFor(decision, AutoReplySettings(), conv)
+    }
+
+    /** Un intento con pausa de 60 s; [followUp] = seguir con el mismo mensaje. */
+    private fun attempt(rules: List<Rule>, signature: String, now: Long, followUp: Boolean = false, messageTime: Long = now) =
+        ReplyGuard.tryReserveFirstDetailed(
+            conv, conv, signature, options(rules), 60_000, now,
+            justActivated = followUp, messageTime = if (followUp) messageTime else null
+        )!!
+
+    private fun sentText(r: ReplyGuard.Reservation<ReplyEngine.Decision>) =
+        (r as? ReplyGuard.Reservation.Reserved)?.choice?.text
+
+    @Test
+    fun lasReglasQueSeActivanConLoMismoSeTurnan() {
+        // Un solo mensaje cada 12 horas: antes salia siempre M1 y las demas nunca.
+        val sent = (0..6).map { sentText(attempt(anyRules, "m$it", 1_000_000 + it * 12 * hour)) }
+        assertEquals(listOf("M1", "M2", "M3", "M4", "M5", "M1", "M2"), sent)
+    }
+
+    @Test
+    fun losTurnosNoLeQuitanSuLugarAUnaPalabraClave() {
+        val precio = Rule(id = 9, keyword = "precio", response = "P", everyHours = 1)
+        val rules = listOf(precio) + anyRules
+        assertEquals("P", sentText(attempt(rules, "precio|1", 1_000_000)))
+        assertEquals("M1", sentText(attempt(rules, "precio|2", 1_000_000 + 60_000)))
+        // "precio" ya se envio y M2 nunca, pero va primero en la lista.
+        assertEquals("P", sentText(attempt(rules, "precio|3", 1_000_000 + 2 * hour)))
+    }
+
+    @Test
+    fun unMensajePuedeHacerSalirTodasLasQueTocanUnaPorUna() {
+        val t0 = 1_000_000L
+        var r = attempt(anyRules, "hola", t0)
+        val sent = mutableListOf(sentText(r))
+        var now = t0
+        while (true) {
+            // Tras cada envio dice cuanto esperar para la siguiente, o null si ya no queda.
+            val wait = r.nextInMillis ?: break
+            assertEquals(60_000L, wait)
+            now += wait
+            r = attempt(anyRules, "hola", now, followUp = true, messageTime = t0)
+            sent += sentText(r)
+        }
+        assertEquals(listOf<String?>("M1", "M2", "M3", "M4", "M5"), sent)
+        // Ninguna se repite con ese mismo mensaje.
+        assertEquals(ReplyGuard.Reservation.Duplicate, attempt(anyRules, "hola", now + hour, followUp = true, messageTime = t0))
+        // Cada una cuenta sus 12 horas desde que salio ella, no desde la primera.
+        assertEquals("M1", sentText(attempt(anyRules, "otro|1", t0 + 12 * hour)))
+        val second = attempt(anyRules, "otro|2", t0 + 12 * hour + 60_000 - 1, followUp = true)
+        assertTrue(second is ReplyGuard.Reservation.Cooldown)
+        assertEquals("M2", sentText(attempt(anyRules, "otro|2", t0 + 12 * hour + 60_000)))
+    }
+
+    @Test
+    fun unMensajeEnPlenaPausaSabeCuantoEsperar() {
+        val t0 = 1_000_000L
+        attempt(anyRules, "a", t0)
+        // A los 4 s (ventana dura) y a los 40 s (tiempo minimo): faltan 56 y 20 s.
+        assertEquals(ReplyGuard.Reservation.JustReplied(56_000L), attempt(anyRules, "b", t0 + 4_000))
+        assertEquals(ReplyGuard.Reservation.Cooldown(20_000L, 20_000L), attempt(anyRules, "b", t0 + 40_000))
+        // Si a ninguna le toca pronto, no hay nada que esperar.
+        val soloM1 = anyRules.take(1)
+        assertEquals(ReplyGuard.Reservation.JustReplied(null), attempt(soloM1, "b", t0 + 4_000))
+        assertEquals(ReplyGuard.Reservation.Cooldown(20_000L, null), attempt(soloM1, "b", t0 + 40_000))
+    }
+
+    @Test
+    fun esperaUnosMinutosALaSiguientePeroNoHoras() {
+        val dos = anyRules.take(2)
+        val t0 = 1_000_000L
+        attempt(dos, "a", t0)
+        attempt(dos, "b", t0 + 4 * 60_000)
+        // M1 vuelve a tocar a las 12 h; a M2 le faltan entonces 4 minutos: se la espera.
+        assertEquals(4 * 60_000L, attempt(dos, "c", t0 + 12 * hour).nextInMillis)
+
+        ReplyGuard.clearAllForTests()
+        attempt(dos, "a", t0)
+        attempt(dos, "b", t0 + hour)
+        // Si le falta una hora, saldra con un mensaje posterior.
+        assertNull(attempt(dos, "c", t0 + 12 * hour).nextInMillis)
+    }
+
+    @Test
+    fun trasReiniciarLaAppNoRepiteUnaReglaAlMismoMensaje() {
+        val uno = anyRules.take(1)
+        val messageTime = 1_000_000L
+        val key = options(uno).single().second.key
+        // La app se reinicio: solo queda lo guardado en la base de datos.
+        ReplyGuard.preloadFrequency(mapOf(key to messageTime + 5_000))
+        val later = messageTime + 13 * hour
+        assertEquals(ReplyGuard.Reservation.Duplicate, attempt(uno, "viejo", later, followUp = true, messageTime = messageTime))
+        // A un mensaje nuevo si le contesta: ya pasaron sus 12 horas.
+        assertEquals("M1", sentText(attempt(uno, "nuevo", later, followUp = true, messageTime = later - 1_000)))
+    }
 }

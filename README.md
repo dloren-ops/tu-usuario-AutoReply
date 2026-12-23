@@ -19,6 +19,7 @@ No requiere root. Funciona leyendo las notificaciones y usando la acción de
   (soporta rangos que cruzan la medianoche, p. ej. 22:00 → 06:00).
 - **Chats de grupo**: opción para responder o ignorar grupos, y elegir en qué grupos responde cada regla.
 - **Frecuencia**: cada respuesta se manda una vez por chat (hasta reactivarla) o cada X horas; nunca a cada mensaje.
+- **Varias reglas a la vez**: cada una lleva su propia cuenta en cada chat; salen por turnos o, si lo activas, todas las que tocan con un solo mensaje.
 - **Anti-spam**: tiempo mínimo configurable entre respuestas al mismo contacto.
 - **Registro** de todas las respuestas enviadas.
 - Responde a **todas** las apps de mensajería que admitan respuesta directa.
@@ -255,6 +256,23 @@ respuesta por cada mensaje. Las reglas y el **mensaje de ausencia** responden:
 - **Cada ciertas horas**: como mucho una vez cada X horas por chat/grupo.
 
 Las reglas viejas que tenían "Siempre" pasan solas a "Cada ciertas horas".
+
+### Varias reglas activas en el mismo chat
+
+Cada regla lleva **su propia cuenta de horas en cada chat**: que salga una no
+gasta el turno de las demás.
+
+- **Por turnos (como viene)**: cada mensaje que llega hace salir **una** regla. Si
+  varias se activan con lo mismo (p. ej. cinco de "Cualquier mensaje"), sale la
+  que lleva más tiempo sin enviarse, así ninguna se queda sin salir.
+- **Enviar todas las reglas activas** (Ajustes → *Varias reglas activas*): un solo
+  mensaje hace salir **todas** las que ya tocan en ese chat, una por una y con la
+  pausa de *Anti-spam* (mínimo 10 s). La app las sigue enviando aunque WhatsApp
+  cierre la notificación tras la primera; si WhatsApp no acepta alguna, sale con el
+  próximo mensaje de ese chat.
+
+WhatsApp puede bloquear un número que manda muchos mensajes automáticos: usa
+"Enviar todas" solo en chats que esperan esos mensajes.
 
 ## ⏱️ Mensajes que llegaron antes de prender la regla
 

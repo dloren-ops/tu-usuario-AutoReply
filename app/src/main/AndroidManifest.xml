@@ -14,6 +14,10 @@
          ve los mensajes nuevos mientras esta congelada) -->
     <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
 
+    <!-- Al enviar varias reglas seguidas, que el telefono no se duerma en la
+         pausa entre una y otra (ajuste "Enviar todas las reglas activas") -->
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
+
     <uses-permission android:name="android.permission.QUERY_ALL_PACKAGES"
         tools:ignore="QueryAllPackagesPermission" />
 

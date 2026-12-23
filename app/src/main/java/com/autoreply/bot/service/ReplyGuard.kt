@@ -2,6 +2,7 @@ package com.autoreply.bot.service
 
 import com.autoreply.bot.domain.ReplyEngine
 import com.autoreply.bot.domain.model.AutoReplySettings
+import com.autoreply.bot.domain.model.MatchType
 import com.autoreply.bot.domain.model.ReplyFrequency
 import com.autoreply.bot.domain.model.Rule
 import java.util.concurrent.ConcurrentHashMap
@@ -27,6 +28,13 @@ import java.util.concurrent.ConcurrentHashMap
  * Toda respuesta (reglas Y mensaje de ausencia) tiene un limite por
  * conversacion: "una vez (hasta reactivar)" o "cada X horas". Ya no existe
  * responder a cada mensaje.
+ *
+ * VARIAS REGLAS PARA EL MISMO CHAT
+ * --------------------------------
+ * Cada regla lleva su propia cuenta en cada chat. Las que se activan con lo
+ * mismo (p. ej. cinco reglas de "Cualquier mensaje") se TURNAN: sale primero la
+ * que lleva mas tiempo sin enviarse. Antes salia siempre la primera de la lista
+ * y, en los chats con pocos mensajes, las ultimas no se enviaban nunca.
  */
 object ReplyGuard {
 
@@ -35,29 +43,54 @@ object ReplyGuard {
         /** Clave persistida: "rule:<id>|<conversacion>" o "away|<conversacion>". */
         val key: String,
         val frequency: ReplyFrequency,
-        val everyHours: Int
+        val everyHours: Int,
+        /**
+         * Con que se activa la regla (tipo + palabra). Las que tienen el mismo
+         * valor se turnan entre si; null = no se turna con ninguna.
+         */
+        val trigger: String? = null
     )
 
     /** Resultado detallado de [tryReserveFirstDetailed]. */
     sealed interface Reservation<out T> {
-        /** Se puede responder: opcion elegida y su limite (ya reservado). */
-        data class Reserved<T>(val choice: T, val limit: FrequencyLimit) : Reservation<T>
-
         /**
-         * Es el mismo mensaje al que ya se respondio (o una re-publicacion de la
-         * notificacion segundos despues): no es un mensaje nuevo.
+         * Si a este mismo mensaje aun le falta otra respuesta, cuanto esperar para
+         * intentarla; null = no le falta ninguna. Lo usa el ajuste "Enviar todas
+         * las reglas activas".
          */
+        val nextInMillis: Long? get() = null
+
+        /** Se puede responder: opcion elegida y su limite (ya reservado). */
+        data class Reserved<T>(
+            val choice: T,
+            val limit: FrequencyLimit,
+            override val nextInMillis: Long? = null
+        ) : Reservation<T>
+
+        /** Es el mismo mensaje al que ya se respondio: no es un mensaje nuevo. */
         data object Duplicate : Reservation<Nothing>
 
+        /**
+         * Se acaba de responder a este chat hace unos segundos: casi siempre es
+         * WhatsApp actualizando la notificacion, no un mensaje nuevo.
+         */
+        data class JustReplied(override val nextInMillis: Long? = null) : Reservation<Nothing>
+
         /** Espera anti-spam entre respuestas al mismo chat. [waitMillis] lo que falta. */
-        data class Cooldown(val waitMillis: Long) : Reservation<Nothing>
+        data class Cooldown(
+            val waitMillis: Long,
+            override val nextInMillis: Long? = null
+        ) : Reservation<Nothing>
 
         /**
          * Todas las respuestas posibles ya se enviaron a este chat y estan en
          * espera por su frecuencia. [nextAllowedAt] = cuando vuelve a poder
          * responder, o null si es "una vez (hasta reactivar)".
          */
-        data class Frequency(val nextAllowedAt: Long?) : Reservation<Nothing>
+        data class Frequency(
+            val nextAllowedAt: Long?,
+            override val nextInMillis: Long? = null
+        ) : Reservation<Nothing>
     }
 
     /** Huella del ultimo mensaje respondido, por conversacion. */
@@ -85,6 +118,13 @@ object ReplyGuard {
      * cualquier doble disparo aunque la huella fallara por algun motivo.
      */
     private const val HARD_DEDUP_WINDOW_MS = 10_000L
+
+    /**
+     * Al enviar varias reglas seguidas, si a la que sigue le faltan como mucho
+     * estos minutos para que le toque, se la espera en vez de dejarla para el
+     * proximo mensaje.
+     */
+    private const val FOLLOW_UP_PATIENCE_MS = 5 * 60_000L
 
     /** Prefijo de las claves de frecuencia del mensaje de ausencia. */
     const val AWAY_PREFIX = "away|"
@@ -119,6 +159,13 @@ object ReplyGuard {
 
     fun rulePrefix(ruleId: Long): String = "rule:$ruleId|"
 
+    /**
+     * Pausa entre dos respuestas seguidas al mismo chat ("Enviar todas las reglas
+     * activas"): el tiempo minimo que eligio el usuario y nunca menos que la
+     * ventana dura.
+     */
+    fun followUpPause(cooldownMillis: Long): Long = maxOf(cooldownMillis, HARD_DEDUP_WINDOW_MS)
+
     /** Limite de frecuencia que aplica a una decision en una conversacion. */
     fun limitFor(
         decision: ReplyEngine.Decision,
@@ -127,10 +174,38 @@ object ReplyGuard {
     ): FrequencyLimit {
         val rule = decision.rule
         return if (rule != null) {
-            FrequencyLimit(rulePrefix(rule.id) + conversationKey, rule.frequency, rule.everyHours)
+            FrequencyLimit(rulePrefix(rule.id) + conversationKey, rule.frequency, rule.everyHours, triggerOf(rule))
         } else {
             FrequencyLimit(AWAY_PREFIX + conversationKey, settings.awayFrequency, settings.awayEveryHours)
         }
+    }
+
+    private fun triggerOf(rule: Rule): String =
+        if (rule.matchType == MatchType.ANY) {
+            MatchType.ANY.name
+        } else {
+            rule.matchType.name + "|" + rule.keyword.trim().lowercase()
+        }
+
+    /**
+     * Ordena por turnos las opciones que se activan con lo mismo: primero las que
+     * nunca se enviaron a este chat y luego la que lleva mas tiempo sin enviarse.
+     * Las demas conservan su lugar (una regla con palabra clave no pierde su
+     * puesto frente a una de "Cualquier mensaje").
+     */
+    private fun <T> takeTurns(options: List<Pair<T, FrequencyLimit>>): List<Pair<T, FrequencyLimit>> {
+        val result = options.toMutableList()
+        options.indices
+            .filter { options[it].second.trigger != null }
+            .groupBy { options[it].second.trigger }
+            .values
+            .filter { it.size > 1 }
+            .forEach { places ->
+                val sorted = places.map { options[it] }
+                    .sortedBy { (_, limit) -> freqState[limit.key] ?: Long.MIN_VALUE }
+                places.forEachIndexed { i, place -> result[place] = sorted[i] }
+            }
+        return result
     }
 
     /**
@@ -173,6 +248,13 @@ object ReplyGuard {
      * Igual que [tryReserveFirst], pero si NO se debe responder dice el motivo
      * (para mostrarlo en la pestaña "Grupos"). Devuelve null solo si no hay
      * ninguna opcion.
+     *
+     * @param justActivated permite contestar un mensaje que ya contesto OTRA
+     *   respuesta (nunca dos veces la misma). Se usa al prender una regla y al
+     *   enviar, una tras otra, todas las que tocan en el chat.
+     * @param messageTime hora del mensaje. Con [justActivated], la respuesta que
+     *   ya se envio a este chat despues de esa hora tampoco se repite: vale
+     *   aunque la app se haya reiniciado y no recuerde la huella.
      */
     @Synchronized
     fun <T> tryReserveFirstDetailed(
@@ -182,7 +264,8 @@ object ReplyGuard {
         options: List<Pair<T, FrequencyLimit>>,
         cooldownMillis: Long,
         now: Long,
-        justActivated: Boolean = false
+        justActivated: Boolean = false,
+        messageTime: Long? = null
     ): Reservation<T>? {
         if (options.isEmpty()) return null
 
@@ -195,8 +278,10 @@ object ReplyGuard {
         // contestado OTRA respuesta (p. ej. la ausencia); lo que no se permite es
         // que la MISMA respuesta conteste dos veces el mismo mensaje.
         val pending = if (justActivated) {
-            options.filter { (_, limit) -> repliedSignatureByLimit[limit.key] != signature }
-                .ifEmpty { return Reservation.Duplicate }
+            options.filter { (_, limit) ->
+                repliedSignatureByLimit[limit.key] != signature &&
+                    (messageTime == null || (freqState[limit.key] ?: Long.MIN_VALUE) < messageTime)
+            }.ifEmpty { return Reservation.Duplicate }
         } else {
             if (lastRepliedSignature[conversationKey] == signature) return Reservation.Duplicate
             options
@@ -204,23 +289,25 @@ object ReplyGuard {
 
         // 2) Ventana dura por conversacion: ademas, nunca respondemos dos veces
         // a la misma conversacion en menos de HARD_DEDUP_WINDOW_MS (respaldo).
-        val lastConv = lastReplyTime[conversationKey]
-        if (lastConv != null && now - lastConv < HARD_DEDUP_WINDOW_MS) return Reservation.Duplicate
+        val hardWait = waitLeft(lastReplyTime[conversationKey], HARD_DEDUP_WINDOW_MS, now)
+        val cooldownWait = waitLeft(lastReplyByContact[contactKey], cooldownMillis, now)
+        if (hardWait > 0L) {
+            return Reservation.JustReplied(nextTurnIn(pending, now, maxOf(hardWait, cooldownWait)))
+        }
 
         // 3) Cooldown configurable por contacto (anti-spam del usuario).
-        val lastContact = lastReplyByContact[contactKey]
-        if (lastContact != null && now - lastContact < cooldownMillis) {
-            return Reservation.Cooldown(cooldownMillis - (now - lastContact))
+        if (cooldownWait > 0L) {
+            return Reservation.Cooldown(cooldownWait, nextTurnIn(pending, now, cooldownWait))
         }
 
         // 4) Frecuencia (una vez / cada X horas) por conversacion: la primera
-        // opcion que no este en espera.
-        val chosen = pending.firstOrNull { (_, limit) -> frequencyAllows(limit, now) }
+        // opcion que no este en espera, respetando los turnos.
+        val chosen = takeTurns(pending).firstOrNull { (_, limit) -> dueAt(limit)?.let { now >= it } == true }
         if (chosen == null) {
             // Cuando vuelve a poder responder: la opcion que se libere antes.
             // Si alguna es "una vez" y ninguna "cada X horas", no hay fecha.
-            val next = pending.mapNotNull { (_, limit) -> nextAllowedAt(limit) }.minOrNull()
-            return Reservation.Frequency(next)
+            val next = pending.mapNotNull { (_, limit) -> dueAt(limit) }.minOrNull()
+            return Reservation.Frequency(next, nextTurnIn(pending, now, 0L))
         }
 
         // Reservar el turno YA (antes de enviar).
@@ -231,24 +318,36 @@ object ReplyGuard {
         freqState[chosen.second.key] = now
 
         pruneIfNeeded(now)
-        return Reservation.Reserved(chosen.first, chosen.second)
+        val others = pending.filter { (_, limit) -> limit.key != chosen.second.key }
+        return Reservation.Reserved(
+            chosen.first, chosen.second, nextTurnIn(others, now, followUpPause(cooldownMillis))
+        )
     }
 
-    /** Cuando vuelve a poder responder esta opcion; null si es "una vez" o nunca respondio. */
-    private fun nextAllowedAt(limit: FrequencyLimit): Long? {
-        val last = freqState[limit.key] ?: return null
+    /** Lo que falta para que pasen [window] milisegundos desde [lastReply] (0 = ya pasaron). */
+    private fun waitLeft(lastReply: Long?, window: Long, now: Long): Long =
+        if (lastReply == null) 0L else (window - (now - lastReply)).coerceAtLeast(0L)
+
+    /**
+     * Desde cuando le toca salir a esta respuesta en su chat: 0 si nunca se
+     * envio, null si es "una vez" y ya se envio.
+     */
+    private fun dueAt(limit: FrequencyLimit): Long? {
+        val last = freqState[limit.key] ?: return 0L
         return when (limit.frequency) {
             ReplyFrequency.ONCE -> null
             ReplyFrequency.EVERY_HOURS -> last + limit.everyHours.coerceAtLeast(1) * 3_600_000L
         }
     }
 
-    private fun frequencyAllows(limit: FrequencyLimit, now: Long): Boolean {
-        val last = freqState[limit.key] ?: return true
-        return when (limit.frequency) {
-            ReplyFrequency.ONCE -> false
-            ReplyFrequency.EVERY_HOURS -> now - last >= limit.everyHours.coerceAtLeast(1) * 3_600_000L
-        }
+    /**
+     * Cuanto falta para que alguna de estas respuestas pueda salir hacia el chat:
+     * como minimo [pause] y, si le faltan unos minutos, hasta que le toque. Null
+     * si ninguna toca pronto.
+     */
+    private fun nextTurnIn(options: List<Pair<*, FrequencyLimit>>, now: Long, pause: Long): Long? {
+        val soonest = options.mapNotNull { (_, limit) -> dueAt(limit) }.minOrNull() ?: return null
+        return maxOf(pause, soonest - now).takeIf { it <= pause + FOLLOW_UP_PATIENCE_MS }
     }
 
     /**

@@ -22,6 +22,13 @@ data class AutoReplySettings(
     /** Tiempo minimo (segundos) entre respuestas al mismo contacto. Anti-spam. */
     val cooldownSeconds: Int = 60,
 
+    /**
+     * Si un solo mensaje entrante hace salir TODAS las reglas que ya tocan en ese
+     * chat, una por una y con la pausa de [cooldownSeconds]. Apagado: sale una
+     * regla por cada mensaje que llega y las demas esperan al siguiente.
+     */
+    val sendAllMatching: Boolean = false,
+
     /** Si se usa el mensaje de ausencia cuando ninguna regla coincide. */
     val awayMessageEnabled: Boolean = true,
     /** Texto del mensaje de ausencia. */
