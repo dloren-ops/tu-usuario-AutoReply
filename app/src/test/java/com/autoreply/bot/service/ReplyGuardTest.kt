@@ -279,4 +279,73 @@ class ReplyGuardTest {
         // A un mensaje nuevo si le contesta: ya pasaron sus 12 horas.
         assertEquals("M1", sentText(attempt(uno, "nuevo", later, followUp = true, messageTime = later - 1_000)))
     }
+
+    // --- Las dos claves de un chat: la de su notificacion y la permanente ---
+
+    private val permanent = "com.whatsapp|0|chat:1203@g.us"
+
+    /** Un intento con M1 en el chat que se reconoce por [key] y, si tiene dos claves, por [other]. */
+    private fun attemptAs(key: String, other: String?, signature: String, now: Long): ReplyGuard.Reservation<ReplyEngine.Decision> {
+        val decision = ReplyEngine.Decision("M1", anyRules.first())
+        val limit = ReplyGuard.limitFor(decision, AutoReplySettings(), key, other)
+        return ReplyGuard.tryReserveFirstDetailed(
+            key, key, signature, listOf(decision to limit), 60_000, now, otherConversationKey = other
+        )!!
+    }
+
+    @Test
+    fun siCambiaElNumeroDeLaNotificacionLaReglaNoSeRepite() {
+        val t0 = 1_000_000L
+        assertEquals("M1", sentText(attemptAs(permanent, "numero1", "a", t0)))
+        // Antes aqui salia M1 otra vez: con otro numero parecia un chat nuevo.
+        assertEquals(
+            ReplyGuard.Reservation.Frequency(t0 + 12 * hour),
+            attemptAs(permanent, "numero2", "b", t0 + 2 * hour)
+        )
+        assertEquals("M1", sentText(attemptAs(permanent, "numero3", "c", t0 + 12 * hour)))
+    }
+
+    @Test
+    fun siFaltaElIdPermanenteValeElNumeroDeLaNotificacion() {
+        val t0 = 1_000_000L
+        assertEquals("M1", sentText(attemptAs(permanent, "numero1", "a", t0)))
+        // Lo siguiente llega sin el id permanente: sigue siendo el mismo chat.
+        assertEquals(ReplyGuard.Reservation.Duplicate, attemptAs("numero1", null, "a", t0 + 2_000))
+        assertTrue(attemptAs("numero1", null, "b", t0 + 5_000) is ReplyGuard.Reservation.JustReplied)
+        assertTrue(attemptAs("numero1", null, "b", t0 + 40_000) is ReplyGuard.Reservation.Cooldown)
+        assertTrue(attemptAs("numero1", null, "c", t0 + hour) is ReplyGuard.Reservation.Frequency)
+        // Y al reves: se envio sin el id, y el mismo mensaje y el siguiente si lo traen.
+        assertEquals("M1", sentText(attemptAs("numero1", null, "d", t0 + 12 * hour)))
+        assertEquals(
+            ReplyGuard.Reservation.Duplicate,
+            attemptAs(permanent, "numero1", "d", t0 + 12 * hour + 90_000)
+        )
+        assertTrue(attemptAs(permanent, "numero1", "e", t0 + 13 * hour) is ReplyGuard.Reservation.Frequency)
+    }
+
+    @Test
+    fun lasEsperasGuardadasPorVersionesAnterioresSiguenValiendo() {
+        val t0 = 1_000_000L
+        // Asi se guardaban hasta la 2.4: solo con el numero de la notificacion.
+        ReplyGuard.preloadFrequency(mapOf("rule:1|numero1" to t0))
+        assertEquals(
+            ReplyGuard.Reservation.Frequency(t0 + 12 * hour),
+            attemptAs(permanent, "numero1", "a", t0 + hour)
+        )
+        assertEquals("M1", sentText(attemptAs(permanent, "numero1", "b", t0 + 12 * hour)))
+    }
+
+    @Test
+    fun siElEnvioFallaOSeReactivaLaReglaSeLiberanLasDosClaves() {
+        val t0 = 1_000_000L
+        val failed = attemptAs(permanent, "numero1", "a", t0) as ReplyGuard.Reservation.Reserved
+        assertEquals(listOf("rule:1|$permanent", "rule:1|numero1"), failed.limit.keys)
+        ReplyGuard.rollback(permanent, permanent, failed.limit, "numero1")
+        assertEquals("M1", sentText(attemptAs("numero1", null, "b", t0 + 1_000)))
+        // Apagar y prender la regla: vuelve a salir, venga el chat con la clave que venga.
+        ReplyGuard.resetRule(1)
+        assertEquals("M1", sentText(attemptAs(permanent, "numero1", "c", t0 + hour)))
+        ReplyGuard.resetRule(1)
+        assertEquals("M1", sentText(attemptAs("numero1", null, "d", t0 + 2 * hour)))
+    }
 }

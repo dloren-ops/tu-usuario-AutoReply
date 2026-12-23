@@ -22,6 +22,7 @@ import com.autoreply.bot.domain.model.LicenseStatus
 import com.autoreply.bot.domain.model.ReplyLog
 import com.autoreply.bot.domain.model.Rule
 import com.autoreply.bot.license.LicenseManager
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -125,9 +126,13 @@ class AutoReplyNotificationListener : NotificationListenerService() {
             .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "AutoReply:respuestas")
     }
 
-    /** Carga del estado de frecuencia guardado (los repasos esperan a que termine). */
+    /** Carga del estado de frecuencia guardado (se espera a que termine; ver [loadState]). */
     @Volatile
     private var frequencyPreload: Job? = null
+
+    /** Ya se leyo todo lo guardado: se puede decidir que responder. */
+    @Volatile
+    private var stateLoaded = false
 
     private val heartbeatPrefs by lazy { getSharedPreferences(HEARTBEAT_PREFS, MODE_PRIVATE) }
 
@@ -235,14 +240,8 @@ class AutoReplyNotificationListener : NotificationListenerService() {
             // Esperar a que terminen de guardarse los cambios (p. ej. el reinicio
             // de la frecuencia al reactivar una regla).
             delay(PENDING_SCAN_DELAY_MS)
-            // Si la app recien arranca, cargar ya los ajustes, reglas, licencia y
-            // frecuencias (si no, se decidiria con valores vacios).
             try {
-                if (previousSettings == null) settings = app.container.settingsRepository.settings.first()
-                if (previousEnabledRuleIds == null) rules = app.container.ruleRepository.rules.first()
-                val record = app.container.licenseRepository.record.first()
-                licenseActive = LicenseManager.computeStatus(applicationContext, record) is LicenseStatus.Active
-                frequencyPreload?.join()
+                loadState()
             } catch (t: Throwable) {
                 Log.w(TAG, "No se pudieron cargar los ajustes para el repaso", t)
                 return@launch
@@ -264,6 +263,19 @@ class AutoReplyNotificationListener : NotificationListenerService() {
                 if (replied) delay(PENDING_SCAN_GAP_MS)
             }
         }
+    }
+
+    /**
+     * Si la app recien arranca, carga ya los ajustes, reglas, licencia y
+     * frecuencias (si no, se decidiria con valores vacios).
+     */
+    private suspend fun loadState() {
+        if (previousSettings == null) settings = app.container.settingsRepository.settings.first()
+        if (previousEnabledRuleIds == null) rules = app.container.ruleRepository.rules.first()
+        val record = app.container.licenseRepository.record.first()
+        licenseActive = LicenseManager.computeStatus(applicationContext, record) is LicenseStatus.Active
+        frequencyPreload?.join()
+        stateLoaded = true
     }
 
     /**
@@ -330,6 +342,26 @@ class AutoReplyNotificationListener : NotificationListenerService() {
 
     override fun onNotificationPosted(sbn: StatusBarNotification) {
         ListenerStatus.notificationReceived(System.currentTimeMillis())
+        if (stateLoaded) {
+            processPosted(sbn)
+            return
+        }
+        // La app acaba de arrancar. Contestar antes de saber cuando respondio cada
+        // regla haria que un mensaje que llega justo ahora la repitiera antes de
+        // tiempo: se espera a leer lo guardado (es un instante).
+        scope.launch(Dispatchers.Main) {
+            try {
+                loadState()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (t: Throwable) {
+                Log.w(TAG, "No se pudo leer todo lo guardado al arrancar", t)
+            }
+            processPosted(sbn)
+        }
+    }
+
+    private fun processPosted(sbn: StatusBarNotification) {
         try {
             handleNotification(sbn)
         } catch (t: Throwable) {
@@ -420,14 +452,19 @@ class AutoReplyNotificationListener : NotificationListenerService() {
 
         val now = System.currentTimeMillis()
 
-        // Clave de CONVERSACION estable e independiente del texto del mensaje.
-        val conversationKey = conversationKey(sbn)
+        // Claves de la CONVERSACION, independientes del texto del mensaje: la
+        // permanente de WhatsApp si viene y la de la notificacion (ver ReplyGuard,
+        // "Como se reconoce un chat").
+        val notificationKey = notificationKey(sbn)
+        val permanentKey = permanentKey(sbn, shortcutId, isGroup)
+        val conversationKey = permanentKey ?: notificationKey
+        val otherKey = notificationKey.takeIf { permanentKey != null }
         val chatName = if (isGroup) {
             ConversationParser.groupName(conversationTitle, rawTitle)
         } else {
             ConversationParser.cleanName(rawTitle)
         }
-        // En grupos, el anti-spam va por grupo (su clave interna) y no por nombre:
+        // En grupos, el anti-spam va por grupo (su clave) y no por nombre:
         // dos grupos con el mismo nombre (p. ej. "Avisos" de dos comunidades)
         // se bloqueaban entre si.
         val contactKey = if (isGroup) conversationKey else sbn.packageName + "|" + chatName
@@ -451,12 +488,12 @@ class AutoReplyNotificationListener : NotificationListenerService() {
             val communityParent = extras.getCharSequence(Notification.EXTRA_SUB_TEXT)?.toString()?.trim()
             val groupKey = ConversationParser.chatId(listOf(sbn.tag, shortcutId))
                 ?.let { KnownGroupRepository.stableKey(sbn.packageName, it) }
-                ?: conversationKey
+                ?: notificationKey
             group = runBlocking {
                 val repo = app.container.knownGroupRepository
                 if (replyAction == null &&
                     repo.getByConversationKey(groupKey) == null &&
-                    repo.getByConversationKey(conversationKey) == null
+                    repo.getByConversationKey(notificationKey) == null
                 ) {
                     return@runBlocking null
                 }
@@ -469,7 +506,7 @@ class AutoReplyNotificationListener : NotificationListenerService() {
                         lastSeenAt = sbn.postTime.takeIf { it > 0L } ?: now,
                         communityParent = communityParent?.ifBlank { null }
                     ),
-                    legacyKey = conversationKey
+                    legacyKey = notificationKey
                 )
             }
         }
@@ -559,11 +596,12 @@ class AutoReplyNotificationListener : NotificationListenerService() {
             conversationKey = conversationKey,
             contactKey = contactKey,
             signature = signature,
-            options = candidates.map { it to ReplyGuard.limitFor(it, s, conversationKey) },
+            options = candidates.map { it to ReplyGuard.limitFor(it, s, conversationKey, otherKey) },
             cooldownMillis = s.cooldownSeconds * 1000L,
             now = now,
             justActivated = scan is PendingScan.Rules || scan == PendingScan.Away || scan == PendingScan.FollowUp,
-            messageTime = if (scan == PendingScan.FollowUp) messageStamp else null
+            messageTime = if (scan == PendingScan.FollowUp) messageStamp else null,
+            otherConversationKey = otherKey
         ) ?: return false
 
         // "Enviar todas las reglas activas": si a este mensaje aun le falta otra
@@ -624,7 +662,7 @@ class AutoReplyNotificationListener : NotificationListenerService() {
             // El boton guardado ya no sirve: probar con el que tenga ahora ese chat.
             (scan == PendingScan.FollowUp && currentReplyAction(sbn)?.let { sendReply(it, decision.text) } == true)
         if (!sent) {
-            ReplyGuard.rollback(conversationKey, contactKey, limit)
+            ReplyGuard.rollback(conversationKey, contactKey, limit, otherKey)
             groupStatus(
                 if (scan == PendingScan.FollowUp) {
                     "Respondido en parte: WhatsApp no acepto mas respuestas a ese mensaje. " +
@@ -644,7 +682,7 @@ class AutoReplyNotificationListener : NotificationListenerService() {
         )
 
         // Persistir el estado de frecuencia (regla o ausencia) + conversacion.
-        scope.launch { app.container.replyStateRepository.markReplied(limit.key, now) }
+        scope.launch { limit.keys.forEach { app.container.replyStateRepository.markReplied(it, now) } }
 
         // Registrar la respuesta enviada.
         val appLabel = loadAppLabel(sbn.packageName)
@@ -687,16 +725,27 @@ class AutoReplyNotificationListener : NotificationListenerService() {
     }
 
     /**
-     * Identificador estable de una conversacion.
+     * Clave de la notificacion de un chat.
      *
      * Usa [StatusBarNotification.getKey], el identificador interno y UNICO que
-     * Android asigna a cada notificacion/chat. Es el mismo mientras la
-     * conversacion exista y NO cambia aunque el titulo muestre "(N mensajes)"
-     * ni cuando la app re-publica la notificacion. Asi distinguimos de forma
-     * fiable "este chat" de "otro chat" (cada grupo/persona tiene su propia key).
+     * Android asigna a cada notificacion/chat. NO cambia aunque el titulo muestre
+     * "(N mensajes)" ni cuando la app re-publica la notificacion, y cada
+     * grupo/persona tiene la suya; pero depende de como la numere WhatsApp, y eso
+     * si puede cambiar (p. ej. al reinstalarlo).
      */
-    private fun conversationKey(sbn: StatusBarNotification): String {
+    private fun notificationKey(sbn: StatusBarNotification): String {
         return sbn.packageName + "|" + sbn.key
+    }
+
+    /**
+     * Clave permanente de un chat de WhatsApp (ver
+     * [ConversationParser.permanentChatId]), o null si la notificacion no la trae.
+     * Lleva el usuario de Android con el que empieza la clave de la notificacion:
+     * en un telefono con WhatsApp duplicado, cada copia lleva su propia cuenta.
+     */
+    private fun permanentKey(sbn: StatusBarNotification, shortcutId: String?, isGroup: Boolean): String? {
+        val chatId = ConversationParser.permanentChatId(listOf(sbn.tag, shortcutId), isGroup) ?: return null
+        return KnownGroupRepository.stableKey(sbn.packageName + "|" + sbn.key.substringBefore('|'), chatId)
     }
 
     /** Extrae el texto del mensaje de los distintos campos posibles. */

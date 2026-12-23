@@ -35,6 +35,13 @@ import java.util.concurrent.ConcurrentHashMap
  * mismo (p. ej. cinco reglas de "Cualquier mensaje") se TURNAN: sale primero la
  * que lleva mas tiempo sin enviarse. Antes salia siempre la primera de la lista
  * y, en los chats con pocos mensajes, las ultimas no se enviaban nunca.
+ *
+ * COMO SE RECONOCE UN CHAT
+ * ------------------------
+ * Por dos claves: la de su notificacion, que viene siempre pero puede cambiar, y
+ * la permanente de WhatsApp, que no cambia pero puede no venir. Todo se anota con
+ * las dos y basta con que coincida UNA: si solo se mirara una, el dia que cambiara
+ * o faltara, el chat pareceria nuevo y las reglas se repetirian antes de tiempo.
  */
 object ReplyGuard {
 
@@ -48,8 +55,13 @@ object ReplyGuard {
          * Con que se activa la regla (tipo + palabra). Las que tienen el mismo
          * valor se turnan entre si; null = no se turna con ninguna.
          */
-        val trigger: String? = null
-    )
+        val trigger: String? = null,
+        /** Esta misma cuenta con la otra clave del chat; null = solo tiene una. */
+        val otherKey: String? = null
+    ) {
+        /** Todas las claves con las que se guarda esta cuenta. */
+        val keys: List<String> get() = listOfNotNull(key, otherKey)
+    }
 
     /** Resultado detallado de [tryReserveFirstDetailed]. */
     sealed interface Reservation<out T> {
@@ -166,18 +178,25 @@ object ReplyGuard {
      */
     fun followUpPause(cooldownMillis: Long): Long = maxOf(cooldownMillis, HARD_DEDUP_WINDOW_MS)
 
-    /** Limite de frecuencia que aplica a una decision en una conversacion. */
+    /**
+     * Limite de frecuencia que aplica a una decision en una conversacion.
+     * [otherConversationKey] es la otra clave del mismo chat, si tiene dos.
+     */
     fun limitFor(
         decision: ReplyEngine.Decision,
         settings: AutoReplySettings,
-        conversationKey: String
+        conversationKey: String,
+        otherConversationKey: String? = null
     ): FrequencyLimit {
         val rule = decision.rule
-        return if (rule != null) {
-            FrequencyLimit(rulePrefix(rule.id) + conversationKey, rule.frequency, rule.everyHours, triggerOf(rule))
-        } else {
-            FrequencyLimit(AWAY_PREFIX + conversationKey, settings.awayFrequency, settings.awayEveryHours)
-        }
+        val prefix = if (rule != null) rulePrefix(rule.id) else AWAY_PREFIX
+        return FrequencyLimit(
+            key = prefix + conversationKey,
+            frequency = rule?.frequency ?: settings.awayFrequency,
+            everyHours = rule?.everyHours ?: settings.awayEveryHours,
+            trigger = rule?.let { triggerOf(it) },
+            otherKey = otherConversationKey?.let { prefix + it }
+        )
     }
 
     private fun triggerOf(rule: Rule): String =
@@ -202,7 +221,7 @@ object ReplyGuard {
             .filter { it.size > 1 }
             .forEach { places ->
                 val sorted = places.map { options[it] }
-                    .sortedBy { (_, limit) -> freqState[limit.key] ?: Long.MIN_VALUE }
+                    .sortedBy { (_, limit) -> lastSentAt(limit) ?: Long.MIN_VALUE }
                 places.forEachIndexed { i, place -> result[place] = sorted[i] }
             }
         return result
@@ -255,6 +274,7 @@ object ReplyGuard {
      * @param messageTime hora del mensaje. Con [justActivated], la respuesta que
      *   ya se envio a este chat despues de esa hora tampoco se repite: vale
      *   aunque la app se haya reiniciado y no recuerde la huella.
+     * @param otherConversationKey la otra clave del mismo chat, si tiene dos.
      */
     @Synchronized
     fun <T> tryReserveFirstDetailed(
@@ -265,9 +285,11 @@ object ReplyGuard {
         cooldownMillis: Long,
         now: Long,
         justActivated: Boolean = false,
-        messageTime: Long? = null
+        messageTime: Long? = null,
+        otherConversationKey: String? = null
     ): Reservation<T>? {
         if (options.isEmpty()) return null
+        val chatKeys = listOfNotNull(conversationKey, otherConversationKey)
 
         // 1) De-duplicado por HUELLA: si ya respondimos a este mismo mensaje
         // (misma huella) en esta conversacion, no repetir. Esto mata el
@@ -279,18 +301,22 @@ object ReplyGuard {
         // que la MISMA respuesta conteste dos veces el mismo mensaje.
         val pending = if (justActivated) {
             options.filter { (_, limit) ->
-                repliedSignatureByLimit[limit.key] != signature &&
-                    (messageTime == null || (freqState[limit.key] ?: Long.MIN_VALUE) < messageTime)
+                limit.keys.none { repliedSignatureByLimit[it] == signature } &&
+                    (messageTime == null || (lastSentAt(limit) ?: Long.MIN_VALUE) < messageTime)
             }.ifEmpty { return Reservation.Duplicate }
         } else {
-            if (lastRepliedSignature[conversationKey] == signature) return Reservation.Duplicate
+            if (chatKeys.any { lastRepliedSignature[it] == signature }) return Reservation.Duplicate
             options
         }
 
         // 2) Ventana dura por conversacion: ademas, nunca respondemos dos veces
         // a la misma conversacion en menos de HARD_DEDUP_WINDOW_MS (respaldo).
-        val hardWait = waitLeft(lastReplyTime[conversationKey], HARD_DEDUP_WINDOW_MS, now)
-        val cooldownWait = waitLeft(lastReplyByContact[contactKey], cooldownMillis, now)
+        val lastReply = chatKeys.mapNotNull { lastReplyTime[it] }.maxOrNull()
+        val hardWait = waitLeft(lastReply, HARD_DEDUP_WINDOW_MS, now)
+        val cooldownWait = maxOf(
+            waitLeft(lastReplyByContact[contactKey], cooldownMillis, now),
+            waitLeft(lastReply, cooldownMillis, now)
+        )
         if (hardWait > 0L) {
             return Reservation.JustReplied(nextTurnIn(pending, now, maxOf(hardWait, cooldownWait)))
         }
@@ -311,11 +337,15 @@ object ReplyGuard {
         }
 
         // Reservar el turno YA (antes de enviar).
-        lastRepliedSignature[conversationKey] = signature
-        repliedSignatureByLimit[chosen.second.key] = signature
-        lastReplyTime[conversationKey] = now
+        chatKeys.forEach {
+            lastRepliedSignature[it] = signature
+            lastReplyTime[it] = now
+        }
         lastReplyByContact[contactKey] = now
-        freqState[chosen.second.key] = now
+        chosen.second.keys.forEach {
+            repliedSignatureByLimit[it] = signature
+            freqState[it] = now
+        }
 
         pruneIfNeeded(now)
         val others = pending.filter { (_, limit) -> limit.key != chosen.second.key }
@@ -328,12 +358,15 @@ object ReplyGuard {
     private fun waitLeft(lastReply: Long?, window: Long, now: Long): Long =
         if (lastReply == null) 0L else (window - (now - lastReply)).coerceAtLeast(0L)
 
+    /** Ultima vez que esta respuesta salio hacia su chat, con cualquiera de sus claves. */
+    private fun lastSentAt(limit: FrequencyLimit): Long? = limit.keys.mapNotNull { freqState[it] }.maxOrNull()
+
     /**
      * Desde cuando le toca salir a esta respuesta en su chat: 0 si nunca se
      * envio, null si es "una vez" y ya se envio.
      */
     private fun dueAt(limit: FrequencyLimit): Long? {
-        val last = freqState[limit.key] ?: return 0L
+        val last = lastSentAt(limit) ?: return 0L
         return when (limit.frequency) {
             ReplyFrequency.ONCE -> null
             ReplyFrequency.EVERY_HOURS -> last + limit.everyHours.coerceAtLeast(1) * 3_600_000L
@@ -355,10 +388,15 @@ object ReplyGuard {
      * si fallo por red, no queremos spamear reintentos del mismo mensaje.
      */
     @Synchronized
-    fun rollback(conversationKey: String, contactKey: String, limit: FrequencyLimit) {
-        lastReplyTime.remove(conversationKey)
+    fun rollback(
+        conversationKey: String,
+        contactKey: String,
+        limit: FrequencyLimit,
+        otherConversationKey: String? = null
+    ) {
+        listOfNotNull(conversationKey, otherConversationKey).forEach { lastReplyTime.remove(it) }
         lastReplyByContact.remove(contactKey)
-        freqState.remove(limit.key)
+        limit.keys.forEach { freqState.remove(it) }
     }
 
     /** Solo para pruebas: deja la guarda vacia. */
@@ -372,19 +410,20 @@ object ReplyGuard {
     }
 
     private fun pruneIfNeeded(now: Long) {
-        if (lastReplyTime.size > 300) {
+        // Cada chat puede ocupar dos lugares (sus dos claves).
+        if (lastReplyTime.size > 600) {
             lastReplyTime.entries.removeAll { now - it.value > 3_600_000L }
         }
         if (lastReplyByContact.size > 300) {
             lastReplyByContact.entries.removeAll { now - it.value > 3_600_000L }
         }
-        if (repliedSignatureByLimit.size > 2000) {
+        if (repliedSignatureByLimit.size > 4000) {
             // Memoria acotada: solo hace falta para los mensajes que siguen en la
             // barra de notificaciones, que son pocos.
             repliedSignatureByLimit.clear()
         }
-        if (lastRepliedSignature.size > 500) {
-            val cutoff = lastReplyTime.values.sortedDescending().getOrNull(250) ?: return
+        if (lastRepliedSignature.size > 1000) {
+            val cutoff = lastReplyTime.values.sortedDescending().getOrNull(500) ?: return
             lastRepliedSignature.keys.retainAll { (lastReplyTime[it] ?: 0L) >= cutoff }
         }
     }

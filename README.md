@@ -257,6 +257,10 @@ respuesta por cada mensaje. Las reglas y el **mensaje de ausencia** responden:
 
 Las reglas viejas que tenían "Siempre" pasan solas a "Cada ciertas horas".
 
+La espera sigue donde iba aunque el teléfono reinicie la app o WhatsApp cambie el
+número interno del chat (por ejemplo, al reinstalarlo). Solo empieza de cero si
+apagas y prendes la regla.
+
 ### Varias reglas activas en el mismo chat
 
 Cada regla lleva **su propia cuenta de horas en cada chat**: que salga una no

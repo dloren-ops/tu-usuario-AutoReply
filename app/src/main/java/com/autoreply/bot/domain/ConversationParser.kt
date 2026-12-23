@@ -67,6 +67,21 @@ object ConversationParser {
             .map { it.trim().lowercase() }
             .firstOrNull { it.contains("@") && !it.contains(" ") }
 
+    private val GROUP_ID = Regex("""[^@\s]+@g\.us""")
+    private val PERSON_ID = Regex("""[^@\s]+@(s\.whatsapp\.net|lid)""")
+
+    /**
+     * Como [chatId], pero solo si con seguridad es el identificador de ESTE chat
+     * de WhatsApp. Lo usa la cuenta de cuando respondio cada regla, donde
+     * confundir dos chats dejaria a uno sin respuesta: no vale el id de una
+     * persona en la notificacion de un grupo, ni un "@" de otra app (que podria
+     * ser el correo de la cuenta, igual en todos sus chats).
+     */
+    fun permanentChatId(ids: List<String?>, isGroup: Boolean): String? {
+        val valid = if (isGroup) GROUP_ID else PERSON_ID
+        return ids.filterNotNull().map { it.trim().lowercase() }.firstOrNull { valid.matches(it) }
+    }
+
     /**
      * Nombre limpio del grupo: el titulo de conversacion si existe; si no, el
      * titulo de la notificacion sin el "Remitente" (WhatsApp a veces pone

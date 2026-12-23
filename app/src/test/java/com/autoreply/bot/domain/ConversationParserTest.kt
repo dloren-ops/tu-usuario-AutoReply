@@ -142,4 +142,18 @@ class ConversationParserTest {
                 ConversationParser.comparableGroupName("TRUEQUES APIA #2")
         )
     }
+
+    @Test
+    fun idPermanenteSoloSiEsElDeEseChatDeWhatsApp() {
+        fun id(isGroup: Boolean, vararg ids: String?) = ConversationParser.permanentChatId(ids.toList(), isGroup)
+        assertEquals("120363041234567890@g.us", id(true, "Ab3xYz==", " 120363041234567890@G.us"))
+        assertEquals("5491122334455@s.whatsapp.net", id(false, null, "5491122334455@s.whatsapp.net"))
+        assertEquals("98765@lid", id(false, "98765@lid", null))
+        // El id de quien escribe no es el del grupo: juntaria el grupo con el chat de esa persona.
+        assertNull(id(true, "tag", "5491122334455@s.whatsapp.net"))
+        assertNull(id(false, "tag", "120363041234567890@g.us"))
+        // Otra app: el correo de la cuenta puede ser el mismo en todos sus chats.
+        assertNull(id(false, "cuenta@correo.com", "conversation_1"))
+        assertNull(id(true, null, "", "@g.us"))
+    }
 }
