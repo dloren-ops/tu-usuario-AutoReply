@@ -158,7 +158,7 @@ fun HomeScreen(
 @Composable
 private fun HeaderBanner(
     enabled: Boolean,
-    totalReplies: Int
+    totalReplies: Long
 ) {
     Box(
         modifier = Modifier
